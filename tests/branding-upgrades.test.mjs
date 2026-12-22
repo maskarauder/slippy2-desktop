@@ -28,3 +28,30 @@ test('renamed Linux packages replace the package that owns the existing executab
 	assert(rpm.provides.includes('slime2'));
 	assert(rpm.obsoletes.includes('slime2'));
 });
+
+test('fork repository and updater URLs stay aligned on maskarauder/slippy2-desktop', () => {
+	assert.equal(
+		config.bundle.homepage,
+		'https://github.com/maskarauder/slippy2-desktop',
+	);
+	assert.match(
+		read('pkgbuild/PKGBUILD'),
+		/^url="https:\/\/github\.com\/maskarauder\/slippy2-desktop"$/m,
+	);
+	assert.match(
+		read('src/helpers/branding.ts'),
+		/PROJECT_URL = 'https:\/\/github\.com\/maskarauder\/slippy2-desktop'/,
+	);
+	assert.match(
+		read('src/helpers/updates.ts'),
+		/FORK_URL = 'https:\/\/github\.com\/maskarauder\/slippy2-desktop'/,
+	);
+	assert.match(
+		read('src/helpers/updates.ts'),
+		/https:\/\/api\.github\.com\/repos\/maskarauder\/slippy2-desktop\/releases\?per_page=100/,
+	);
+	assert.match(
+		read('src-tauri/src/updater_policy.rs'),
+		/pub const REPOSITORY: &str = "maskarauder\/slippy2-desktop";/,
+	);
+});

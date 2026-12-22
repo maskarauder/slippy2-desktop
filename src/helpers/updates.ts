@@ -1,4 +1,4 @@
-export const FORK_URL = 'https://github.com/maskarauder/slime2-desktop';
+export const FORK_URL = 'https://github.com/maskarauder/slippy2-desktop';
 export type UpdateChannel = 'stable' | 'test';
 type Release = {
 	tag_name: string;
@@ -89,7 +89,7 @@ export async function checkForUpdate(
 ) {
 	const generation = ++checkGeneration;
 	const response = await fetch(
-		'https://api.github.com/repos/maskarauder/slime2-desktop/releases?per_page=100',
+		'https://api.github.com/repos/maskarauder/slippy2-desktop/releases?per_page=100',
 		{
 			headers: {
 				Accept: 'application/vnd.github+json',

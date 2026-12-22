@@ -18,7 +18,7 @@
 		"category": "utility",
 		"shortDescription": "Slippy2 Desktop: an independent Slime2 fork",
 		"longDescription": "Manage local stream widgets with an independent fork maintained by Maskarauder. Not affiliated with, supported by, or endorsed by the upstream Slime2 project.",
-		"homepage": "https://github.com/maskarauder/slime2-desktop",
+		"homepage": "https://github.com/maskarauder/slippy2-desktop",
 		"publisher": "Maskarauder",
 		"windows": {
 			"wix": {

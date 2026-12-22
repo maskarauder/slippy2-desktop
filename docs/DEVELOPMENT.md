@@ -82,7 +82,6 @@ These compatibility identifiers deliberately retain their earlier values:
 | MSI upgrade code | `f8922db7-c2f9-5ee4-9fa1-206acc0a85bf` | Recognize prior Windows installs as the same upgrade family |
 | Cargo/npm package and Arch package names | `slime2` (overlay: `slime2-overlay-server`) | Retain build/version tooling and Arch upgrade identity |
 | Widget events, commands, backup formats and resource IDs | Existing `slime2` names | Preserve installed widgets, saved layouts and earlier backups |
-| Source and update repository | `maskarauder/slime2-desktop` | Keep installed updater allowlists and release URLs valid |
 
 Tauri normally derives the MSI upgrade code from UUIDv5 in the DNS namespace
 using `<productName>.exe.app.x64`. The pinned code is the value for the former
@@ -97,9 +96,12 @@ Future release filenames use `Slippy2-Desktop-v<version>_<platform>.<ext>`. Keep
 the workflow, signed-manifest publisher, its tests, and Arch download URLs in
 sync. Existing updater clients validate the repository, release and installer
 type rather than the old asset-name prefix. Retain the current signing key and
-publish a higher numeric app version for the first branded release. A GitHub
-repository rename needs a separate updater migration; redirects alone do not
-satisfy the installed clients' URL allowlists.
+publish a higher numeric app version for each update. The source and update
+repository is now `maskarauder/slippy2-desktop` (moved from
+`maskarauder/slime2-desktop`). Because installed updater clients allowlist the
+repository URL rather than following GitHub redirects, installations built
+before this repository move need a one-time manual install from the new release
+page before automatic in-app updates resume.
 
 Before publishing the first branded release, install it over a prior release on
 each supported OS. Check that settings, widget layouts, OBS sources, account

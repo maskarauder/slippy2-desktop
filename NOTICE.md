@@ -29,7 +29,7 @@ fork's provenance; it does not claim permission or endorsement from the author
 for AI-assisted development or use of their work in machine-learning models.
 
 Please send issues and support requests for this fork to
-[this repository](https://github.com/maskarauder/slime2-desktop/issues), not to
+[this repository](https://github.com/maskarauder/slippy2-desktop/issues), not to
 upstream. Do not submit this fork's AI-assisted contributions upstream in
 conflict with the upstream contribution policy.
 

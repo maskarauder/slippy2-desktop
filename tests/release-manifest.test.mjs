@@ -31,7 +31,7 @@ function signature(fill = 7) {
 function fixture(versionSuffix = '-test') {
 	const version = '1.5.3';
 	const context = {
-		repo: { owner: 'maskarauder', repo: 'slime2-desktop' },
+		repo: { owner: 'maskarauder', repo: 'slippy2-desktop' },
 		sha: 'a'.repeat(40),
 	};
 	const tag = `v${version}${versionSuffix}`;
@@ -52,7 +52,7 @@ function fixture(versionSuffix = '-test') {
 			name,
 			size: 42,
 			state: 'uploaded',
-			url: `https://api.github.com/repos/maskarauder/slime2-desktop/releases/assets/${id}`,
+			url: `https://api.github.com/repos/maskarauder/slippy2-desktop/releases/assets/${id}`,
 		});
 		const body = Buffer.from(signature());
 		assets.push({
