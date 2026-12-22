@@ -5,7 +5,7 @@ pkgrel=1
 # Filled in by the publish workflow; keep the Arch pkgver free of hyphens.
 _release_suffix=""
 arch=('x86_64' 'aarch64')
-url="https://github.com/maskarauder/slime2-desktop"
+url="https://github.com/maskarauder/slippy2-desktop"
 license=('AGPL-3.0-or-later')
 depends=('cairo' 'desktop-file-utils' 'gdk-pixbuf2' 'glib2' 'gtk3' 'hicolor-icon-theme' 'libsoup3' 'pango' 'webkit2gtk-4.1' 'xdg-utils' 'gst-plugins-base' 'gst-plugins-good' 'gst-plugins-bad' 'gst-plugins-ugly')
 options=('!strip' '!emptydirs')

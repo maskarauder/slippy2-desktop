@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { loadTs } from './helpers/load-ts.mjs';
 
-const FORK_URL = 'https://github.com/maskarauder/slime2-desktop';
+const FORK_URL = 'https://github.com/maskarauder/slippy2-desktop';
 const update = {
 	tag: 'v1.6.0',
 	url: `${FORK_URL}/releases/tag/v1.6.0`,
@@ -150,9 +150,15 @@ test('update readiness requires an uploaded nonempty latest.json on the selected
 	}
 });
 
-test('the existing update feed accepts renamed Slippy2 Desktop installers', async () => {
-	const api = updater(async () =>
-		response([
+test('the existing update feed accepts renamed Slippy2 Desktop installers and targets the slippy2-desktop repository', async () => {
+	let requestedUrl;
+	const api = updater(async url => {
+		requestedUrl = url;
+		return response([
+			release('v1.6.3', {
+				html_url:
+					'https://github.com/maskarauder/slime2-desktop/releases/tag/v1.6.3',
+			}),
 			release('v1.6.2', {
 				assets: [
 					{
@@ -163,9 +169,13 @@ test('the existing update feed accepts renamed Slippy2 Desktop installers', asyn
 					{ name: 'latest.json', state: 'uploaded', size: 100 },
 				],
 			}),
-		]),
-	);
+		]);
+	});
 	const result = await api.checkForUpdate('1.6.1', 'stable');
+	assert.equal(
+		requestedUrl,
+		'https://api.github.com/repos/maskarauder/slippy2-desktop/releases?per_page=100',
+	);
 	assert.equal(result.newer, true);
 	assert.equal(api.getAvailableUpdate().tag, 'v1.6.2');
 	assert.equal(api.getAvailableUpdate().hasManifest, true);

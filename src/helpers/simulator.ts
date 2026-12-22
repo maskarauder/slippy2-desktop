@@ -24,7 +24,7 @@ export type SimulationKind =
 // Existing project sample, pinned to a commit; this is a synthetic GIF event,
 // not a Twitch asset lookup. Live GIF URLs must always be forwarded unchanged.
 const SAMPLE_GIF_URL =
-	'https://raw.githubusercontent.com/maskarauder/slime2-desktop/81c8ed9a4d75ef523aa365befada3181d4edc1f4/resources/widgets/test/assets/heavy_breathing.gif';
+	'https://raw.githubusercontent.com/maskarauder/slippy2-desktop/81c8ed9a4d75ef523aa365befada3181d4edc1f4/resources/widgets/test/assets/heavy_breathing.gif';
 
 export function makeSimulation(
 	platform: SimulationPlatform,

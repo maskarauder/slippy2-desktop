@@ -3,7 +3,7 @@ use semver::Version;
 use serde_json::Value;
 use url::Url;
 
-pub const REPOSITORY: &str = "maskarauder/slime2-desktop";
+pub const REPOSITORY: &str = "maskarauder/slippy2-desktop";
 pub const MAX_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
 
 pub fn release_version(tag: &str) -> Result<Version, String> {
@@ -141,8 +141,8 @@ mod tests {
 			"assets": [{
 				"name": "Slime2-v1.6.0_Windows-X64.msi", "size": 42,
 				"state": "uploaded",
-				"url": "https://api.github.com/repos/maskarauder/slime2-desktop/releases/assets/123",
-				"browser_download_url": "https://github.com/maskarauder/slime2-desktop/releases/download/v1.6.0/Slime2-v1.6.0_Windows-X64.msi"
+				"url": "https://api.github.com/repos/maskarauder/slippy2-desktop/releases/assets/123",
+				"browser_download_url": "https://github.com/maskarauder/slippy2-desktop/releases/download/v1.6.0/Slime2-v1.6.0_Windows-X64.msi"
 			}]
 		})
 	}
@@ -228,10 +228,11 @@ mod tests {
 		assert!(validate_asset(&release, "v1.6.1", &url, ".msi").is_err());
 		assert!(validate_asset(&release, "v1.6.0", &url, ".exe").is_err());
 		for wrong in [
-			"https://api.github.com/repos/maskarauder/slime2-desktop/releases/assets/999",
+			"https://api.github.com/repos/maskarauder/slippy2-desktop/releases/assets/999",
+			"https://api.github.com/repos/maskarauder/slime2-desktop/releases/assets/123",
 			"https://api.github.com/repos/another/app/releases/assets/123",
-			"https://github.com.evil.invalid/maskarauder/slime2-desktop/releases/assets/123",
-			"http://api.github.com/repos/maskarauder/slime2-desktop/releases/assets/123",
+			"https://github.com.evil.invalid/maskarauder/slippy2-desktop/releases/assets/123",
+			"http://api.github.com/repos/maskarauder/slippy2-desktop/releases/assets/123",
 		] {
 			assert!(validate_asset(&release, "v1.6.0", &Url::parse(wrong).unwrap(), ".msi").is_err());
 		}

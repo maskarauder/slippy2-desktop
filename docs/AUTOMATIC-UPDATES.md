@@ -75,8 +75,11 @@ are separate from Windows/macOS operating-system code-signing certificates.
    needs the published `.deb` download URLs.
 
 4. Install this updater-enabled build manually once. Older builds without this
-   functionality cannot update themselves retroactively. Later signed releases
-   with a higher numeric version can install through Slippy2 Desktop.
+   functionality cannot update themselves retroactively. Builds pinned to the
+   previous `maskarauder/slime2-desktop` repository URL also require a one-time
+   manual update to a build configured for `maskarauder/slippy2-desktop`. Later
+   signed releases with a higher numeric version can install through Slippy2
+   Desktop.
 
 Use a **new numeric version for every update that should replace an installed
 build**, including promotion between channels. Tags such as `v1.5.3-test` still

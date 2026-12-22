@@ -14,8 +14,8 @@ GitHub's upstream fork network. This was the fork maintainer's decision in
 response to the published policy, not a direct request from the upstream author.
 Detachment does not change the project's origin or claim upstream endorsement.
 
-[Fork releases](https://github.com/maskarauder/slime2-desktop/releases) ·
-[Fork issues and support](https://github.com/maskarauder/slime2-desktop/issues) ·
+[Fork releases](https://github.com/maskarauder/slippy2-desktop/releases) ·
+[Fork issues and support](https://github.com/maskarauder/slippy2-desktop/issues) ·
 [Independence notice and original credits](NOTICE.md) ·
 [Maskarauder project hub](https://maskarauder.com/)
 
@@ -26,8 +26,10 @@ retained. Please direct support requests for this fork to this repository.
 
 Slippy2 Desktop is the new name for Maskarauder's detached Slime2 Desktop fork.
 Existing installations keep their settings, widgets, and stored accounts. The
-repository and update URLs retain their current location during this branding
-change. See [upgrade compatibility](docs/DEVELOPMENT.md#branding-and-upgrade-compatibility)
+GitHub repository has moved from `maskarauder/slime2-desktop` to
+`maskarauder/slippy2-desktop`; installations built before this repository move
+need a one-time manual update from the new release page before automatic in-app
+updates resume. See [upgrade compatibility](docs/DEVELOPMENT.md#branding-and-upgrade-compatibility)
 for the retained internal identifiers and installer checks.
 
 ## Setup
