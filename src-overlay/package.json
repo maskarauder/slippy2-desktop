@@ -1,6 +1,6 @@
 {
 	"name": "slime2-overlay-server",
-	"version": "1.7.1",
+	"version": "1.7.2",
 	"description": "Widget Overlay Server for Slippy2 Desktop",
 	"private": true,
 	"type": "module",
