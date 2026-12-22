@@ -329,6 +329,40 @@ test('twitchAuth sends refresh_token in POST body and preserves existing refresh
 	assert.equal(postCalls[0].config?.params, undefined);
 	assert(postCalls[0].body instanceof URLSearchParams);
 	assert.equal(postCalls[0].body.get('refresh_token'), 'keep-me');
+
+	// Token belonging to a previous/different Twitch Client ID must trigger reauthorization cleanly
+	const mismatchedHttp = {
+		get: async () => ({
+			data: { client_id: 'legacy-client-id', user_id: '42' },
+		}),
+		post: async () => {
+			throw new Error('should not attempt refresh on mismatched client_id');
+		},
+	};
+	const mismatchedAuth = loadTs('src/helpers/services/twitch/twitchAuth.ts', {
+		axios: {
+			__esModule: true,
+			default: {
+				create: () => mismatchedHttp,
+				isAxiosError: e => e?.isAxiosError === true,
+			},
+		},
+		'../../json/accounts': {
+			getTokens: async () => ({
+				accessToken: 'legacy-token',
+				refreshToken: 'legacy-refresh',
+				validatedAt: 0,
+			}),
+			setTokens: async () => {
+				throw new Error('should not save mismatched token');
+			},
+			deleteTokens() {},
+		},
+	});
+	await assert.rejects(
+		mismatchedAuth.default.getValidTokens('acc-legacy'),
+		mismatchedAuth.TwitchReauthorizationError,
+	);
 });
 
 test('command bot resists placeholder expansion bomb, fixes blank triggers, follower gate, and request timeouts', async () => {
@@ -664,4 +698,372 @@ test('chat box removes external colorjs CDN, handles selector-unsafe IDs, fixes 
 	assert.equal(fragments[1].stat.src, '');
 	assert.equal(fragments[1].stat.dataset.emoteSrc, 'https://cdn.example.invalid/kappa_s.webp');
 	assert.equal(fragments[3].anim.src, 'https://cdn.example.invalid/mr.webp');
+});
+
+test('useAccountsDispatch keeps callback references stable across re-renders when dispatch is unchanged', () => {
+	const hooks = [];
+	let hookIndex = 0;
+	const depsChanged = (prev, next) =>
+		!prev ||
+		!next ||
+		prev.length !== next.length ||
+		next.some((value, i) => !Object.is(value, prev[i]));
+	const dispatch = () => {};
+	const { useAccountsDispatch } = loadTs(
+		'src/contexts/accounts/useAccountsDispatch.ts',
+		{
+			react: {
+				createContext: v => ({ _default: v }),
+				useContext: () => dispatch,
+				useCallback(fn, deps) {
+					const idx = hookIndex++;
+					const prev = hooks[idx];
+					if (prev && !depsChanged(prev.deps, deps)) return prev.value;
+					hooks[idx] = { value: fn, deps };
+					return fn;
+				},
+				useMemo(factory, deps) {
+					const idx = hookIndex++;
+					const prev = hooks[idx];
+					if (prev && !depsChanged(prev.deps, deps)) return prev.value;
+					const value = factory();
+					hooks[idx] = { value, deps };
+					return value;
+				},
+			},
+			'@/helpers/json/accounts': {
+				deleteTokens: async () => {},
+				saveAccounts: async () => {},
+			},
+		},
+	);
+
+	hookIndex = 0;
+	const first = useAccountsDispatch();
+	hookIndex = 0;
+	const second = useAccountsDispatch();
+
+	assert.equal(second, first);
+	assert.equal(second.addAccount, first.addAccount);
+	assert.equal(second.removeAccount, first.removeAccount);
+	assert.equal(second.setDefaultAccount, first.setDefaultAccount);
+	assert.equal(second.slotAccount, first.slotAccount);
+	assert.equal(second.copyWidgetAccounts, first.copyWidgetAccounts);
+});
+
+test('TwitchAuthPage completes authorization across state-triggered re-renders and cancels only on unmount', async () => {
+	const source = readFileSync(
+		new URL(
+			'../src/components/dialog/AuthenticationDialog/TwitchAuthPage.tsx',
+			import.meta.url,
+		),
+		'utf8',
+	);
+	const compiled = ts.transpileModule(source, {
+		compilerOptions: {
+			module: ts.ModuleKind.CommonJS,
+			target: ts.ScriptTarget.ES2022,
+			jsx: ts.JsxEmit.ReactJSX,
+		},
+	}).outputText;
+
+	const safeLog = loadTs('src/helpers/safeLog.ts');
+
+	function createHarness({ unmountDuringValidate = false } = {}) {
+		const states = [];
+		const refs = [];
+		const effects = [];
+		let stateIdx = 0;
+		let refIdx = 0;
+		let effectIdx = 0;
+		let rendering = false;
+		let needsRender = false;
+		let unmounted = false;
+
+		const timers = new Map();
+		let nextTimer = 0;
+		let pollCalls = 0;
+		const savedTokens = [];
+		const addedAccounts = [];
+		const setAccountIds = [];
+		const setPages = [];
+		let resolveValidate;
+
+		const depsChanged = (prev, next) =>
+			!prev ||
+			!next ||
+			prev.length !== next.length ||
+			next.some((value, i) => !Object.is(value, prev[i]));
+
+		const exports = {};
+		const mocks = {
+			'react/jsx-runtime': {
+				jsx: (type, props) => ({ type, props }),
+				jsxs: (type, props) => ({ type, props }),
+			},
+			react: {
+				useState(initial) {
+					const idx = stateIdx++;
+					if (!(idx in states)) {
+						states[idx] =
+							typeof initial === 'function' ? initial() : initial;
+					}
+					const setState = next => {
+						if (unmounted) return;
+						const value =
+							typeof next === 'function' ? next(states[idx]) : next;
+						if (Object.is(states[idx], value)) return;
+						states[idx] = value;
+						scheduleRender();
+					};
+					return [states[idx], setState];
+				},
+				useRef(initial) {
+					const idx = refIdx++;
+					if (!(idx in refs)) refs[idx] = { current: initial };
+					return refs[idx];
+				},
+				useEffect(fn, deps) {
+					const idx = effectIdx++;
+					effects[idx] = {
+						...(effects[idx] ?? {}),
+						pendingFn: fn,
+						pendingDeps: deps,
+					};
+				},
+			},
+			axios: {
+				__esModule: true,
+				default: {
+					isAxiosError: err => err?.isAxiosError === true,
+				},
+			},
+			'@headlessui/react': {
+				Description: 'div',
+				Field: 'div',
+				Input: 'input',
+				Label: 'label',
+			},
+			'@tauri-apps/plugin-clipboard-manager': {
+				writeText: async () => {},
+			},
+			'@/components/ExternalLink': { __esModule: true, default: 'a' },
+			'@/components/svg/DoubleSquareSvg': { __esModule: true, default: 'svg' },
+			'../DialogButton/DialogCancelButton': {
+				__esModule: true,
+				default: 'button',
+			},
+			'@/contexts/accounts/useAccounts': {
+				__esModule: true,
+				default: () => ({}),
+			},
+			// Return fresh callbacks every render to prove TwitchAuthPage never cancels polling on re-render.
+			'@/contexts/accounts/useAccountsDispatch': {
+				useAccountsDispatch: () => ({
+					addAccount: account => addedAccounts.push(account),
+				}),
+			},
+			'@/contexts/pages/usePage': {
+				usePage: () => ({
+					setPage: page => setPages.push(page),
+				}),
+			},
+			'@/contexts/pages/usePageContext': {
+				usePageContext: () => ({
+					type: 'read',
+					setAccountId: id => setAccountIds.push(id),
+				}),
+			},
+			'@/helpers/json/accounts': {
+				generateAccountId: (service, type, id) => `${service}_${type}_${id}`,
+				setTokens: async (accountId, accessToken, refreshToken) => {
+					savedTokens.push({ accountId, accessToken, refreshToken });
+				},
+			},
+			'@/helpers/safeLog': safeLog,
+			'@/helpers/services/twitch/twitchAuth': {
+				__esModule: true,
+				default: {
+					startDCF: async () => ({
+						data: {
+							device_code: 'dev-code-1',
+							user_code: 'ABCD-1234',
+							verification_uri: 'https://www.twitch.tv/activate',
+							expires_in: 1800,
+							interval: 5,
+						},
+					}),
+					obtainDCFTokens: async () => {
+						pollCalls += 1;
+						if (pollCalls === 1) {
+							throw Object.assign(new Error('pending'), {
+								isAxiosError: true,
+								response: {
+									status: 400,
+									data: { message: 'authorization_pending' },
+								},
+							});
+						}
+						return {
+							data: {
+								access_token: 'tok-access',
+								refresh_token: 'tok-refresh',
+								scope: ['user:read:chat'],
+							},
+						};
+					},
+					validateAccessToken: async () =>
+						await new Promise(resolve => {
+							resolveValidate = () =>
+								resolve({ data: { user_id: '12345' } });
+						}),
+				},
+			},
+			'@/helpers/services/twitch/twitchApi': {
+				__esModule: true,
+				default: {
+					getUser: async () => ({
+						data: {
+							data: [
+								{
+									login: 'streamer',
+									display_name: 'Streamer',
+									profile_image_url: 'https://cdn.example.invalid/avatar.png',
+								},
+							],
+						},
+					}),
+				},
+			},
+		};
+
+		vm.runInNewContext(compiled, {
+			exports,
+			module: { exports },
+			Date,
+			Error,
+			Math,
+			console: { error() {}, warn() {}, info() {}, debug() {} },
+			setTimeout(fn, delay) {
+				const id = ++nextTimer;
+				timers.set(id, { fn, delay });
+				return id;
+			},
+			clearTimeout(id) {
+				timers.delete(id);
+			},
+			require: name => mocks[name],
+		});
+
+		function render() {
+			if (unmounted) return;
+			rendering = true;
+			needsRender = false;
+			stateIdx = 0;
+			refIdx = 0;
+			effectIdx = 0;
+			exports.default();
+			rendering = false;
+
+			for (const entry of effects) {
+				if (!entry) continue;
+				if (!entry.initialized || depsChanged(entry.deps, entry.pendingDeps)) {
+					entry.cleanup?.();
+					entry.deps = entry.pendingDeps;
+					entry.initialized = true;
+					entry.cleanup = entry.pendingFn();
+				}
+			}
+
+			if (needsRender && !unmounted) render();
+		}
+
+		function scheduleRender() {
+			if (rendering) {
+				needsRender = true;
+			} else {
+				render();
+			}
+		}
+
+		function unmount() {
+			unmounted = true;
+			for (const entry of effects) {
+				entry?.cleanup?.();
+			}
+		}
+
+		async function flushMicrotasks() {
+			for (let i = 0; i < 6; i++) {
+				await new Promise(resolve => setImmediate(resolve));
+			}
+		}
+
+		async function runNextTimer() {
+			const first = timers.entries().next().value;
+			assert(first, 'expected scheduled poll timer');
+			const [id, { fn }] = first;
+			timers.delete(id);
+			fn();
+			await flushMicrotasks();
+		}
+
+		return {
+			render,
+			unmount,
+			flushMicrotasks,
+			runNextTimer,
+			resolveValidate: () => resolveValidate?.(),
+			get pollCalls() {
+				return pollCalls;
+			},
+			savedTokens,
+			addedAccounts,
+			setAccountIds,
+			setPages,
+			timers,
+			unmountDuringValidate,
+		};
+	}
+
+	// Happy path: authorization succeeds even though setActivating(false) + setFetchingUser(true)
+	// re-renders TwitchAuthPage with brand-new callback references while validateAccessToken is in flight.
+	const happy = createHarness();
+	happy.render();
+	await happy.flushMicrotasks();
+	assert.equal(happy.timers.size, 1);
+
+	// Poll 1: authorization_pending -> schedules another poll
+	await happy.runNextTimer();
+	assert.equal(happy.pollCalls, 1);
+	assert.equal(happy.timers.size, 1);
+
+	// Poll 2: obtainDCFTokens succeeds -> re-renders into fetchingUser while validateAccessToken awaits
+	await happy.runNextTimer();
+	assert.equal(happy.pollCalls, 2);
+	assert.equal(happy.timers.size, 0);
+
+	happy.resolveValidate();
+	await happy.flushMicrotasks();
+
+	assert.equal(happy.savedTokens.length, 1);
+	assert.equal(happy.savedTokens[0].accountId, 'twitch_read_12345');
+	assert.equal(happy.addedAccounts.length, 1);
+	assert.equal(happy.addedAccounts[0].username, 'streamer');
+	assert.deepEqual(happy.setAccountIds, ['twitch_read_12345']);
+	assert.deepEqual(happy.setPages, ['success']);
+	happy.unmount();
+
+	// Unmount path: cancelling the dialog mid-validation prevents mutating account state
+	const cancelled = createHarness({ unmountDuringValidate: true });
+	cancelled.render();
+	await cancelled.flushMicrotasks();
+	await cancelled.runNextTimer();
+	await cancelled.runNextTimer();
+	cancelled.unmount();
+	cancelled.resolveValidate();
+	await cancelled.flushMicrotasks();
+	assert.equal(cancelled.savedTokens.length, 0);
+	assert.equal(cancelled.addedAccounts.length, 0);
+	assert.deepEqual(cancelled.setPages, []);
 });

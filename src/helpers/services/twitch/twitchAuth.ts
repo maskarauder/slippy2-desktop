@@ -29,7 +29,7 @@ function invalidRefresh(error: unknown) {
 	return (
 		(status === 400 || status === 401) &&
 		(data?.error === 'invalid_grant' ||
-			/invalid refresh token/i.test(data?.message ?? ''))
+			/invalid refresh token|client[_\s-]?id/i.test(data?.message ?? ''))
 	);
 }
 
@@ -148,7 +148,17 @@ const twitchAuth = {
 				return tokens;
 			if (!rejected) {
 				try {
-					await twitchAuth.validateAccessToken(tokens.accessToken);
+					const validation = await twitchAuth.validateAccessToken(
+						tokens.accessToken,
+					);
+					if (
+						validation?.data?.client_id &&
+						validation.data.client_id !== TWITCH_CLIENT_ID
+					) {
+						throw new TwitchReauthorizationError(
+							'Twitch account was authorized with a different app. Reconnect this account.',
+						);
+					}
 					tokens = await setTokens(
 						accountId,
 						tokens.accessToken,
@@ -162,6 +172,7 @@ const twitchAuth = {
 					startupValidated.add(accountId);
 					return tokens;
 				} catch (error) {
+					if (error instanceof TwitchReauthorizationError) throw error;
 					if (
 						!axios.isAxiosError(error) ||
 						error.response?.status !== 401

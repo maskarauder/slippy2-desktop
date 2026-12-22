@@ -9,6 +9,7 @@ import {
 	generateAccountId,
 	setTokens,
 } from '@/helpers/json/accounts';
+import { safeLogValue } from '@/helpers/safeLog';
 import twitchApi from '@/helpers/services/twitch/twitchApi';
 import twitchAuth from '@/helpers/services/twitch/twitchAuth';
 import { Description, Field, Input, Label } from '@headlessui/react';
@@ -28,6 +29,8 @@ export default function TwitchAuthPage() {
 	const accountsRef = useRef(accounts);
 	accountsRef.current = accounts;
 	const { addAccount } = useAccountsDispatch();
+	const callbacksRef = useRef({ addAccount, setAccountId, setPage });
+	callbacksRef.current = { addAccount, setAccountId, setPage };
 
 	const [dcf, setDcf] = useState<{
 		device_code: string;
@@ -58,7 +61,10 @@ export default function TwitchAuthPage() {
 				if (!cancelled) setDcf(response.data);
 			})
 			.catch(error => {
-				console.error('Failed to start Twitch device flow:', error);
+				console.error(
+					'Failed to start Twitch device flow:',
+					safeLogValue(error),
+				);
 				if (!cancelled) {
 					setErrorMessage(
 						'Unable to start Twitch authorization. Close and try again.',
@@ -113,7 +119,10 @@ export default function TwitchAuthPage() {
 
 					const userResponse = await twitchApi.getUser(accountId, user_id);
 					if (cancelled) return;
-					const user = userResponse.data.data[0]!;
+					const user = userResponse.data.data[0];
+					if (!user) {
+						throw new Error('Twitch user profile response was empty.');
+					}
 					const existingAccount: Account | undefined =
 						accountsRef.current[accountId];
 
@@ -131,11 +140,14 @@ export default function TwitchAuthPage() {
 						widgets: existingAccount ? existingAccount.widgets : {},
 					};
 
-					addAccount(account);
-					setAccountId(accountId);
-					setPage('success');
+					callbacksRef.current.addAccount(account);
+					callbacksRef.current.setAccountId(accountId);
+					callbacksRef.current.setPage('success');
 				} catch (error) {
-					console.error(error);
+					console.error(
+						'Failed to complete Twitch account setup:',
+						safeLogValue(error),
+					);
 					if (!cancelled) {
 						setFetchingUser(false);
 						setErrorMessage(
@@ -147,11 +159,18 @@ export default function TwitchAuthPage() {
 			} catch (error) {
 				if (cancelled) return;
 				if (axios.isAxiosError(error)) {
-					const errCode = (
-						error.response?.data as { message?: string; error?: string } | undefined
-					)?.message;
+					const errData = error.response?.data as
+						| { message?: string; error?: string }
+						| undefined;
+					const errCode = errData?.message ?? errData?.error;
 					if (errCode === 'slow_down') {
 						pollDelayMs = Math.min(pollDelayMs + 5000, 30_000);
+					} else if (errCode === 'access_denied') {
+						setActivating(false);
+						setErrorMessage(
+							'Twitch authorization was cancelled. Close and try again.',
+						);
+						return;
 					} else if (
 						errCode === 'expired_token' ||
 						errCode === 'invalid device code'
@@ -161,7 +180,17 @@ export default function TwitchAuthPage() {
 							'Twitch activation code expired. Close and start again.',
 						);
 						return;
+					} else if (errCode !== 'authorization_pending') {
+						console.warn(
+							'Unexpected Twitch device flow poll response:',
+							safeLogValue(error),
+						);
 					}
+				} else {
+					console.warn(
+						'Twitch device flow poll failed:',
+						safeLogValue(error),
+					);
 				}
 			}
 
@@ -180,7 +209,7 @@ export default function TwitchAuthPage() {
 			cancelled = true;
 			clearTimeout(timer);
 		};
-	}, [dcf, type, addAccount, setAccountId, setPage]);
+	}, [dcf, type]);
 
 	if (!dcf) {
 		return (

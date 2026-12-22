@@ -4,7 +4,7 @@ import {
 	deleteTokens,
 	saveAccounts,
 } from '@/helpers/json/accounts';
-import { createContext, useContext } from 'react';
+import { createContext, useCallback, useContext, useMemo } from 'react';
 import { contextErrorMessage } from '../common';
 import {
 	replaceWidgetAccountSlots,
@@ -68,49 +68,66 @@ export function useAccountsDispatch() {
 		);
 	}
 
-	const addAccount = (account: Account) => {
-		dispatch({ type: 'add', account });
-	};
+	const addAccount = useCallback(
+		(account: Account) => {
+			dispatch({ type: 'add', account });
+		},
+		[dispatch],
+	);
 
-	const removeAccount = (id: string) => {
-		dispatch({ type: 'remove', id });
-		void deleteTokens(id).catch(() => {});
-	};
+	const removeAccount = useCallback(
+		(id: string) => {
+			dispatch({ type: 'remove', id });
+			void deleteTokens(id).catch(() => {});
+		},
+		[dispatch],
+	);
 
-	const setDefaultAccount = (
-		accountId: string,
-		accountService: Account['service'],
-		accountType: Account['type'],
-	) => {
-		dispatch({ type: 'set-default', accountId, accountService, accountType });
-	};
+	const setDefaultAccount = useCallback(
+		(
+			accountId: string,
+			accountService: Account['service'],
+			accountType: Account['type'],
+		) => {
+			dispatch({ type: 'set-default', accountId, accountService, accountType });
+		},
+		[dispatch],
+	);
 
-	const slotAccount = (
-		accountId: string,
-		widgetId: string,
-		slotIndex: number,
-	) => {
-		dispatch({ type: 'slot', accountId, widgetId, slotIndex });
-	};
+	const slotAccount = useCallback(
+		(accountId: string, widgetId: string, slotIndex: number) => {
+			dispatch({ type: 'slot', accountId, widgetId, slotIndex });
+		},
+		[dispatch],
+	);
 
-	const copyWidgetAccounts = (
-		sourceWidgetId: string,
-		destinationWidgetId: string,
-	) => {
-		dispatch({
-			type: 'copy-widget-accounts',
-			sourceWidgetId,
-			destinationWidgetId,
-		});
-	};
+	const copyWidgetAccounts = useCallback(
+		(sourceWidgetId: string, destinationWidgetId: string) => {
+			dispatch({
+				type: 'copy-widget-accounts',
+				sourceWidgetId,
+				destinationWidgetId,
+			});
+		},
+		[dispatch],
+	);
 
-	return {
-		addAccount,
-		removeAccount,
-		setDefaultAccount,
-		slotAccount,
-		copyWidgetAccounts,
-	};
+	return useMemo(
+		() => ({
+			addAccount,
+			removeAccount,
+			setDefaultAccount,
+			slotAccount,
+			copyWidgetAccounts,
+		}),
+		[
+			addAccount,
+			removeAccount,
+			setDefaultAccount,
+			slotAccount,
+			copyWidgetAccounts,
+		],
+	);
 }
 
 export function accountsReducer(
