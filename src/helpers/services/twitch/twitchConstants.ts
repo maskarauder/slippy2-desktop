@@ -19,4 +19,4 @@ export const TWITCH_BOT_SCOPES = [
 	'moderator:manage:shoutouts',
 ];
 
-export const TWITCH_CLIENT_ID = 'x94joq8r5wtpajvpdmc95gh03wu6ur';
+export const TWITCH_CLIENT_ID = 'xziu65dots5lt83wgkfrv657ba1w8r';
