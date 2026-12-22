@@ -1,10 +1,11 @@
 use super::{WebsocketConnection, WebsocketConnections};
 use crate::get_app_handle;
-use futures::stream::SplitSink;
+use futures::{SinkExt, stream::SplitSink};
 use serde::{Deserialize, Serialize};
 use std::{
 	collections::{HashMap, HashSet},
 	sync::Arc,
+	time::Duration,
 };
 use tauri::{Emitter, EventTarget, Manager};
 use warp::filters::ws::{Message, WebSocket};
@@ -45,7 +46,7 @@ pub struct HeartbeatData {
 pub async fn register(
 	data: CommandData,
 	id: usize,
-	sink: SplitSink<WebSocket, Message>,
+	mut sink: SplitSink<WebSocket, Message>,
 	connections: &WebsocketConnections,
 ) -> Result<Arc<WebsocketConnection>, String> {
 	let CommandData::Register(data) = data else {
@@ -56,6 +57,13 @@ pub async fn register(
 		.state::<crate::server::access::WidgetAccess>()
 		.authorize(app, &data.id, &data.token)
 	{
+		let _ = tokio::time::timeout(
+			Duration::from_secs(1),
+			sink.send(Message::close_with(4001u16, "Unauthorized")),
+		)
+		.await;
+		let _ =
+			tokio::time::timeout(Duration::from_secs(1), sink.close()).await;
 		return Err("Widget authentication failed. Copy its current Overlay URL from Slippy2 Desktop.".into());
 	}
 	let json = crate::file::load_json(

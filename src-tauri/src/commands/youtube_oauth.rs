@@ -1,10 +1,43 @@
+use reqwest::redirect::Policy;
 use serde::{Deserialize, Serialize};
+use std::sync::{Mutex, OnceLock};
 use tokio::{
 	io::{AsyncReadExt, AsyncWriteExt},
-	net::TcpListener,
+	net::{TcpListener, TcpStream},
+	sync::oneshot,
 	time::{Duration, timeout},
 };
 use url::Url;
+
+const MAX_TOKEN_RESPONSE_BYTES: usize = 64 * 1024;
+const CONNECTION_IO_TIMEOUT: Duration = Duration::from_secs(5);
+const MAX_REQUEST_BYTES: usize = 8192;
+
+static ACTIVE_OAUTH_CANCEL: OnceLock<Mutex<Option<oneshot::Sender<()>>>> =
+	OnceLock::new();
+static GOOGLE_OAUTH_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+fn google_oauth_client() -> Result<&'static reqwest::Client, String> {
+	if let Some(client) = GOOGLE_OAUTH_CLIENT.get() {
+		return Ok(client);
+	}
+	let built = reqwest::Client::builder()
+		.timeout(Duration::from_secs(30))
+		.connect_timeout(Duration::from_secs(10))
+		.redirect(Policy::none())
+		.build()
+		.map_err(|_| "Unable to initialize Google OAuth client.".to_string())?;
+	Ok(GOOGLE_OAUTH_CLIENT.get_or_init(|| built))
+}
+
+fn constant_time_eq(left: &str, right: &str) -> bool {
+	left.len() == right.len()
+		&& left
+			.bytes()
+			.zip(right.bytes())
+			.fold(0u8, |diff, (a, b)| diff | (a ^ b))
+			== 0
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,6 +57,28 @@ pub struct GoogleTokenResponse {
 	token_type: String,
 }
 
+async fn read_request_line(stream: &mut TcpStream) -> Option<String> {
+	let mut buffer = Vec::with_capacity(1024);
+	let mut chunk = [0u8; 1024];
+	while buffer.len() < MAX_REQUEST_BYTES {
+		let read = timeout(CONNECTION_IO_TIMEOUT, stream.read(&mut chunk))
+			.await
+			.ok()?
+			.ok()?;
+		if read == 0 {
+			break;
+		}
+		buffer.extend_from_slice(&chunk[..read]);
+		if buffer.windows(2).any(|w| w == b"\r\n")
+			|| buffer.contains(&b'\n')
+		{
+			break;
+		}
+	}
+	let text = String::from_utf8_lossy(&buffer);
+	text.lines().next().map(str::to_owned)
+}
+
 #[tauri::command]
 pub async fn start_youtube_oauth(
 	client_id: String,
@@ -31,6 +86,21 @@ pub async fn start_youtube_oauth(
 	state: String,
 	scope: String,
 ) -> Result<OAuthCallback, String> {
+	if state.is_empty() || state.len() > 256 {
+		return Err("Invalid OAuth state parameter.".into());
+	}
+
+	let (cancel_tx, mut cancel_rx) = oneshot::channel();
+	{
+		let slot = ACTIVE_OAUTH_CANCEL.get_or_init(|| Mutex::new(None));
+		let mut guard = slot
+			.lock()
+			.unwrap_or_else(|poisoned| poisoned.into_inner());
+		if let Some(previous) = guard.replace(cancel_tx) {
+			let _ = previous.send(());
+		}
+	}
+
 	let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
 		.await
 		.map_err(|error| {
@@ -70,23 +140,25 @@ pub async fn start_youtube_oauth(
 
 	timeout(Duration::from_secs(5 * 60), async {
 		loop {
-			let (mut stream, _) = listener.accept().await.map_err(|error| {
-				format!("Google OAuth callback failed: {error}")
-			})?;
-			let mut buffer = [0_u8; 8192];
-			let bytes_read =
-				stream.read(&mut buffer).await.map_err(|error| {
-					format!("Unable to read the Google OAuth callback: {error}")
-				})?;
-			let request = String::from_utf8_lossy(&buffer[..bytes_read]);
-			let request_target = request
-				.lines()
-				.next()
-				.and_then(|line| line.split_whitespace().nth(1));
+			let (mut stream, _) = tokio::select! {
+				_ = &mut cancel_rx => {
+					return Err("Google authorization was replaced by a newer attempt.".to_string());
+				}
+				accepted = listener.accept() => {
+					match accepted {
+						Ok(pair) => pair,
+						Err(_) => continue,
+					}
+				}
+			};
 
-			let Some(request_target) = request_target else {
-				write_oauth_response(&mut stream, "400 Bad Request", false)
-					.await?;
+			let Some(first_line) = read_request_line(&mut stream).await else {
+				continue;
+			};
+			let Some(request_target) = first_line.split_whitespace().nth(1)
+			else {
+				let _ = write_oauth_response(&mut stream, "400 Bad Request", false)
+					.await;
 				continue;
 			};
 
@@ -94,40 +166,50 @@ pub async fn start_youtube_oauth(
 				match Url::parse(&format!("{redirect_uri}{request_target}")) {
 					Ok(url) => url,
 					Err(_) => {
-						write_oauth_response(
+						let _ = write_oauth_response(
 							&mut stream,
 							"400 Bad Request",
 							false,
 						)
-						.await?;
+						.await;
 						continue;
 					}
 				};
 			let query: std::collections::HashMap<_, _> =
 				callback_url.query_pairs().into_owned().collect();
 
-			if query.get("state") != Some(&state) {
-				write_oauth_response(&mut stream, "400 Bad Request", false)
-					.await?;
+			if !query
+				.get("state")
+				.is_some_and(|received| constant_time_eq(received, &state))
+			{
+				let _ = write_oauth_response(
+					&mut stream,
+					"400 Bad Request",
+					false,
+				)
+				.await;
 				continue;
 			}
 
 			if let Some(error) = query.get("error") {
-				write_oauth_response(&mut stream, "200 OK", false).await?;
+				let _ =
+					write_oauth_response(&mut stream, "200 OK", false).await;
 				return Err(format!(
 					"Google authorization was not completed: {error}"
 				));
 			}
 
 			if let Some(code) = query.get("code") {
-				write_oauth_response(&mut stream, "200 OK", true).await?;
+				let _ = write_oauth_response(&mut stream, "200 OK", true).await;
 				return Ok(OAuthCallback {
 					code: code.clone(),
 					redirect_uri,
 				});
 			}
 
-			write_oauth_response(&mut stream, "400 Bad Request", false).await?;
+			let _ =
+				write_oauth_response(&mut stream, "400 Bad Request", false)
+					.await;
 		}
 	})
 	.await
@@ -184,18 +266,28 @@ async fn request_google_tokens(
 		}
 		serializer.finish()
 	};
-	let response = reqwest::Client::new()
+	let client = google_oauth_client()?;
+	let mut response = client
 		.post("https://oauth2.googleapis.com/token")
-		.timeout(Duration::from_secs(30))
 		.header("Content-Type", "application/x-www-form-urlencoded")
 		.body(request_body)
 		.send()
 		.await
-		.map_err(|error| format!("Unable to contact Google OAuth: {error}"))?;
+		.map_err(|_| "Unable to contact Google OAuth.".to_string())?;
 	let status = response.status();
-	let response_body = response.text().await.map_err(|error| {
-		format!("Unable to read the Google OAuth response: {error}")
-	})?;
+	let mut bytes = Vec::new();
+	while let Some(chunk) = response
+		.chunk()
+		.await
+		.map_err(|_| "Unable to read the Google OAuth response.".to_string())?
+	{
+		if bytes.len() + chunk.len() > MAX_TOKEN_RESPONSE_BYTES {
+			return Err("Google OAuth response exceeded size limit.".into());
+		}
+		bytes.extend_from_slice(&chunk);
+	}
+	let response_body = String::from_utf8(bytes)
+		.map_err(|_| "Google returned an invalid OAuth response.".to_string())?;
 
 	if !status.is_success() {
 		let code = serde_json::from_str::<serde_json::Value>(&response_body)
@@ -215,21 +307,20 @@ async fn request_google_tokens(
 		return Err(serde_json::json!({
 			"source": "google-oauth",
 			"status": status.as_u16(),
-				"message": format!(
-					"Google OAuth token request failed: {code} (HTTP {status})."
-				),
+			"message": format!(
+				"Google OAuth token request failed: {code} (HTTP {status})."
+			),
 			"code": code,
 		})
 		.to_string());
 	}
 
-	serde_json::from_str(&response_body).map_err(|error| {
-		format!("Google returned an invalid OAuth response: {error}")
-	})
+	serde_json::from_str(&response_body)
+		.map_err(|_| "Google returned an invalid OAuth response.".to_string())
 }
 
 async fn write_oauth_response(
-	stream: &mut tokio::net::TcpStream,
+	stream: &mut TcpStream,
 	status: &str,
 	success: bool,
 ) -> Result<(), String> {
@@ -239,13 +330,11 @@ async fn write_oauth_response(
 		"<!doctype html><meta charset=\"utf-8\"><title>Slippy2 Desktop connection failed</title><p>YouTube could not be connected. Return to Slippy2 Desktop for details.</p>"
 	};
 	let response = format!(
-		"HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+		"HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
 		body.len(),
 	);
-	stream
-		.write_all(response.as_bytes())
+	timeout(CONNECTION_IO_TIMEOUT, stream.write_all(response.as_bytes()))
 		.await
-		.map_err(|error| {
-			format!("Unable to respond to the Google OAuth callback: {error}")
-		})
+		.map_err(|_| "Timed out responding to OAuth callback.".to_string())?
+		.map_err(|_| "Unable to respond to the Google OAuth callback.".to_string())
 }

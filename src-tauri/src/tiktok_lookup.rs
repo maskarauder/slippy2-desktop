@@ -1,13 +1,39 @@
 use reqwest::{header::HeaderValue, redirect::Policy};
-use std::time::Duration;
+use std::{sync::OnceLock, time::Duration};
+use url::Url;
+
+static TIKTOK_LOOKUP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+fn lookup_client() -> Result<&'static reqwest::Client, String> {
+	if let Some(client) = TIKTOK_LOOKUP_CLIENT.get() {
+		return Ok(client);
+	}
+	let built = reqwest::Client::builder()
+		.timeout(Duration::from_secs(15))
+		.connect_timeout(Duration::from_secs(5))
+		.redirect(Policy::none())
+		.build()
+		.map_err(|_| "TIKTOK_LOOKUP_NETWORK".to_string())?;
+	Ok(TIKTOK_LOOKUP_CLIENT.get_or_init(|| built))
+}
+
+pub fn valid_tiktok_username(username: &str) -> bool {
+	!username.is_empty()
+		&& username.len() <= 32
+		&& username != "."
+		&& username != ".."
+		&& !username.starts_with('.')
+		&& !username.ends_with('.')
+		&& !username.contains("..")
+		&& username
+			.bytes()
+			.all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'.')
+}
 
 // Euler Stream's documented username -> numeric chat user ID endpoint.
 // Keep the API key in the native process and out of URLs, logs and widgets.
 pub async fn lookup_user_id(username: &str, api_key: &str) -> Result<String, String> {
-	if username.is_empty()
-		|| username.len() > 32
-		|| !username.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'.')
-	{
+	if !valid_tiktok_username(username) {
 		return Err("TIKTOK_LOOKUP_USERNAME".into());
 	}
 	if api_key.trim().is_empty() {
@@ -16,14 +42,15 @@ pub async fn lookup_user_id(username: &str, api_key: &str) -> Result<String, Str
 	let mut key = HeaderValue::from_str(api_key.trim())
 		.map_err(|_| "TIKTOK_LOOKUP_CREDENTIALS".to_string())?;
 	key.set_sensitive(true);
-	let client = reqwest::Client::builder()
-		.timeout(Duration::from_secs(15))
-		.connect_timeout(Duration::from_secs(5))
-		.redirect(Policy::none())
-		.build()
+	let mut url = Url::parse("https://api.eulerstream.com/webcast/anchors")
 		.map_err(|_| "TIKTOK_LOOKUP_NETWORK".to_string())?;
+	url.path_segments_mut()
+		.map_err(|_| "TIKTOK_LOOKUP_NETWORK".to_string())?
+		.push(username)
+		.push("user_id");
+	let client = lookup_client()?;
 	let mut response = client
-		.get(format!("https://api.eulerstream.com/webcast/anchors/{username}/user_id"))
+		.get(url)
 		.header("x-api-key", key)
 		.header("Accept", "application/json")
 		.send()
@@ -60,7 +87,15 @@ fn parse_user_id(body: &[u8]) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-	use super::parse_user_id;
+	use super::{parse_user_id, valid_tiktok_username};
+
+	#[test]
+	fn rejects_dot_traversal_usernames() {
+		for bad in ["", ".", "..", ".leading", "trailing.", "a..b", "a/b", "a?b"] {
+			assert!(!valid_tiktok_username(bad), "username should fail: {bad:?}");
+		}
+		assert!(valid_tiktok_username("sample_user.123"));
+	}
 
 	#[test]
 	fn preserves_large_ids_without_floating_point_conversion() {

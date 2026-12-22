@@ -7,7 +7,7 @@ export function redactDiagnosticLog(text: string) {
 		.split(/\r?\n/)
 		.slice(-2000)
 		.map(line =>
-			safeLogText(line).replace(/https?:\/\/[^\s"<>]+/gi, url => {
+			safeLogText(line).replace(/(?:https?|wss?):\/\/[^\s"<>]+/gi, url => {
 				try {
 					const parsed = new URL(url);
 					if (

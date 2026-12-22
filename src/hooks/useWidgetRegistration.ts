@@ -99,7 +99,21 @@ export default function useWidgetRegistration() {
 			);
 		}
 
+		function widgetDeleteListener(
+			event: CustomEventInit<{ widgetId: string }>,
+		) {
+			const deletedId = event.detail?.widgetId;
+			if (!deletedId) return;
+			setRegisteredWidgets(previous => {
+				if (!previous.has(deletedId)) return previous;
+				const next = new Set(previous);
+				next.delete(deletedId);
+				return next;
+			});
+		}
+
 		addEventListener('bot-registration', botRegistrationListener);
+		addEventListener('widget-delete', widgetDeleteListener);
 
 		// registration from overlay
 		const unlistenPromise =
@@ -121,6 +135,7 @@ export default function useWidgetRegistration() {
 		return () => {
 			disposed = true;
 			removeEventListener('bot-registration', botRegistrationListener);
+			removeEventListener('widget-delete', widgetDeleteListener);
 
 			unlistenPromise
 				.then(unlisten => {

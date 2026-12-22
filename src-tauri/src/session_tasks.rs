@@ -11,6 +11,8 @@ pub async fn guard_reader(reader: impl Future<Output = ()>) -> Result<(), ()> {
 		.map_err(|_| ())
 }
 
+const MAX_CONCURRENT_ACCOUNTS: usize = 64;
+
 #[derive(Default)]
 pub struct SessionTasks {
 	tasks: Mutex<HashMap<String, (String, JoinHandle<()>)>>,
@@ -23,17 +25,32 @@ impl SessionTasks {
 		spawn: impl FnOnce() -> JoinHandle<()>,
 	) {
 		let mut tasks = self.tasks.lock().await;
+		tasks.retain(|_, (_, handle)| !handle.is_finished());
 		if let Some((_, old)) = tasks.remove(&account) {
 			old.abort();
+		}
+		if tasks.len() >= MAX_CONCURRENT_ACCOUNTS {
+			if let Some(evict) = tasks.keys().next().cloned() {
+				if let Some((_, old)) = tasks.remove(&evict) {
+					old.abort();
+				}
+			}
 		}
 		tasks.insert(account, (session, spawn()));
 	}
 	pub async fn stop(&self, account: &str, session: &str) {
 		let mut tasks = self.tasks.lock().await;
+		tasks.retain(|_, (_, handle)| !handle.is_finished());
 		if tasks.get(account).is_some_and(|(id, _)| id == session) {
 			if let Some((_, task)) = tasks.remove(account) {
 				task.abort();
 			}
+		}
+	}
+	pub async fn finish(&self, account: &str, session: &str) {
+		let mut tasks = self.tasks.lock().await;
+		if tasks.get(account).is_some_and(|(id, _)| id == session) {
+			tasks.remove(account);
 		}
 	}
 }
@@ -82,5 +99,26 @@ mod tests {
 		tokio::task::yield_now().await;
 		assert!(current_abort.is_finished());
 		assert!(tasks.tasks.lock().await.is_empty());
+	}
+
+	#[tokio::test]
+	async fn finish_clears_completed_session_and_cap_bounds_accounts() {
+		let tasks = SessionTasks::default();
+		tasks
+			.replace("a".into(), "s1".into(), || tokio::spawn(async {}))
+			.await;
+		tasks.finish("a", "wrong").await;
+		assert_eq!(tasks.tasks.lock().await.len(), 1);
+		tasks.finish("a", "s1").await;
+		assert_eq!(tasks.tasks.lock().await.len(), 0);
+
+		for idx in 0..(MAX_CONCURRENT_ACCOUNTS + 8) {
+			tasks
+				.replace(format!("acc-{idx}"), "s".into(), || {
+					tokio::spawn(std::future::pending::<()>())
+				})
+				.await;
+		}
+		assert!(tasks.tasks.lock().await.len() <= MAX_CONCURRENT_ACCOUNTS);
 	}
 }

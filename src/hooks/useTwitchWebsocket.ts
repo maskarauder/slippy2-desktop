@@ -1,9 +1,7 @@
 import useAccounts from '@/contexts/accounts/useAccounts';
 import { useAccountsDispatch } from '@/contexts/accounts/useAccountsDispatch';
-import { useEventsLogDispatch } from '@/contexts/events_log/useEventsLogDispatch';
 import useWidgetMetas from '@/contexts/widget_metas/useWidgetMetas';
 import { relatedWidgetIds } from '@/helpers/accountRouting';
-import { getEventLogId } from '@/helpers/json/eventsLog';
 import twitchAuth, {
 	TwitchReauthorizationError,
 } from '@/helpers/services/twitch/twitchAuth';
@@ -18,9 +16,8 @@ export default function useTwitchWebsocket() {
 	const accounts = useAccounts();
 	const widgetMetas = useWidgetMetas();
 	const { addAccount: updateAccount } = useAccountsDispatch();
-	const { logEvent } = useEventsLogDispatch();
-	const latest = useRef({ accounts, widgetMetas, updateAccount, logEvent });
-	latest.current = { accounts, widgetMetas, updateAccount, logEvent };
+	const latest = useRef({ accounts, widgetMetas, updateAccount });
+	latest.current = { accounts, widgetMetas, updateAccount };
 	const sessions = useRef(new Map<string, { stop: () => void }>());
 	const reconnectRevision = useReconnectRequest(id => {
 		if (latest.current.accounts[id]?.service !== 'twitch') return false;
@@ -47,113 +44,8 @@ export default function useTwitchWebsocket() {
 		const { subscription_type, message_timestamp: timestamp } =
 			notificationMessage.metadata;
 		const { event } = notificationMessage.payload;
-		const eventLogId = getEventLogId(account);
-		const logEvent = latest.current.logEvent;
-		switch (subscription_type) {
-			case 'channel.follow': {
-				const followEvent = event as Twitch.WebsocketEvent.Follow;
-				logEvent(eventLogId, {
-					type: 'follow',
-					timestamp,
-					data: {
-						user_id: followEvent.user_id,
-						user_login: followEvent.user_login,
-						user_name: followEvent.user_name,
-					},
-				});
-				break;
-			}
-
-			case 'channel.subscribe': {
-				const subEvent = event as Twitch.WebsocketEvent.Subscribe;
-
-				// don't log individual subs from a gift sub
-				if (!subEvent.is_gift) {
-					logEvent(eventLogId, {
-						type: 'sub',
-						timestamp,
-						data: {
-							user_id: subEvent.user_id,
-							user_login: subEvent.user_login,
-							user_name: subEvent.user_name,
-							tier: subEvent.tier,
-						},
-					});
-				}
-				break;
-			}
-
-			case 'channel.subscription.message': {
-				const resubEvent =
-					event as Twitch.WebsocketEvent.SubscriptionMessage;
-
-				logEvent(eventLogId, {
-					type: 'resub',
-					timestamp,
-					data: {
-						user_id: resubEvent.user_id,
-						user_login: resubEvent.user_login,
-						user_name: resubEvent.user_name,
-						tier: resubEvent.tier,
-						cumulative_months: resubEvent.cumulative_months,
-						streak_months: resubEvent.streak_months,
-					},
-				});
-				break;
-			}
-
-			case 'channel.subscription.gift': {
-				const subGiftEvent =
-					event as Twitch.WebsocketEvent.SubscriptionGift;
-
-				logEvent(eventLogId, {
-					type: 'sub_gift',
-					timestamp,
-					data: {
-						user_id: subGiftEvent.user_id,
-						user_login: subGiftEvent.user_login,
-						user_name: subGiftEvent.user_name,
-						is_anonymous: subGiftEvent.is_anonymous,
-						tier: subGiftEvent.tier,
-						total: subGiftEvent.total,
-						cumulative_total: subGiftEvent.cumulative_total,
-					},
-				});
-				break;
-			}
-
-			case 'channel.raid': {
-				const raidEvent = event as Twitch.WebsocketEvent.Raid;
-				logEvent(eventLogId, {
-					type: 'raid',
-					timestamp,
-					data: {
-						user_id: raidEvent.from_broadcaster_user_id,
-						user_login: raidEvent.from_broadcaster_user_login,
-						user_name: raidEvent.from_broadcaster_user_name,
-						viewers: raidEvent.viewers,
-					},
-				});
-
-				break;
-			}
-
-			case 'channel.cheer': {
-				const cheerEvent = event as Twitch.WebsocketEvent.Cheer;
-				logEvent(eventLogId, {
-					type: 'cheer',
-					timestamp,
-					data: {
-						user_id: cheerEvent.user_id,
-						user_login: cheerEvent.user_login,
-						user_name: cheerEvent.user_name,
-						bits: cheerEvent.bits,
-					},
-				});
-
-				break;
-			}
-		}
+		// EventsLogProvider loading is currently disabled; avoid overwriting
+		// persisted events_log files with single-event arrays on restart.
 		await Promise.all(
 			related.map(widgetId =>
 				sendTwitchEvent(

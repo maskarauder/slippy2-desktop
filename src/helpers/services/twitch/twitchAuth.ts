@@ -55,34 +55,36 @@ function accountScopes(type: Account['type']) {
 
 const twitchAuth = {
 	async startDCF(type: Account['type']) {
+		const body = new URLSearchParams({
+			client_id: TWITCH_CLIENT_ID,
+			scopes: accountScopes(type).join(' '),
+		});
 		return twitchAuthAxios.post<{
 			device_code: string;
 			expires_in: number;
 			interval: number;
 			user_code: string;
 			verification_uri: string;
-		}>('/device', undefined, {
-			params: {
-				client_id: TWITCH_CLIENT_ID,
-				scopes: accountScopes(type).join(' '),
-			},
+		}>('/device', body, {
+			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
 		});
 	},
 
 	async obtainDCFTokens(type: Account['type'], deviceCode: string) {
+		const body = new URLSearchParams({
+			client_id: TWITCH_CLIENT_ID,
+			scopes: accountScopes(type).join(' '),
+			grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+			device_code: deviceCode,
+		});
 		return twitchAuthAxios.post<{
 			access_token: string;
 			refresh_token: string;
 			expires_in: number;
 			scope: string[];
 			token_type: string;
-		}>('/token', undefined, {
-			params: {
-				client_id: TWITCH_CLIENT_ID,
-				scopes: accountScopes(type).join(' '),
-				grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
-				device_code: deviceCode,
-			},
+		}>('/token', body, {
+			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
 		});
 	},
 
@@ -101,17 +103,18 @@ const twitchAuth = {
 	},
 
 	async refreshAccessToken(refreshToken: string) {
+		const body = new URLSearchParams({
+			client_id: TWITCH_CLIENT_ID,
+			grant_type: 'refresh_token',
+			refresh_token: refreshToken,
+		});
 		return twitchAuthAxios.post<{
 			access_token: string;
 			refresh_token: string;
 			scope: string[];
 			token_type: string;
-		}>('/token', undefined, {
-			params: {
-				client_id: TWITCH_CLIENT_ID,
-				grant_type: 'refresh_token',
-				refresh_token: refreshToken,
-			},
+		}>('/token', body, {
+			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
 		});
 	},
 
@@ -173,7 +176,7 @@ const twitchAuth = {
 				tokens = await setTokens(
 					accountId,
 					data.access_token,
-					data.refresh_token,
+					data.refresh_token || tokens.refreshToken,
 					{
 						clientId: tokens.clientId,
 						clientSecret: tokens.clientSecret,

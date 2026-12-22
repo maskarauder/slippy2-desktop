@@ -18,12 +18,18 @@ const ALPHA_MULTIPLY_COLOR_MATRIX = [
 	'0 0 0 30 0',
 ];
 
+const MAX_ALERT_QUEUE = 100;
+const MAX_CLEARED_USERS = 1000;
+const USER_CLEAR_TTL_MS = 10 * 60 * 1000;
+const VOLUME_FADE_TIMERS = new WeakMap();
+
 const Widget = {
 	readAccount: { id: '' },
 	enterAnimation: '',
 	exitAnimation: '',
 	alertUserId: '',
 	alertTimeout: NaN,
+	activeAlertToken: 0,
 
 	/** @type {VoidFunction[]} */
 	alertQueue: [],
@@ -31,8 +37,8 @@ const Widget = {
 	/** @type {Map<string, any>} */
 	values: new Map(),
 
-	/** @type {Set<string>} */
-	usersCleared: new Set(),
+	/** @type {Map<string, number>} */
+	usersCleared: new Map(),
 };
 
 const Twitch = {
@@ -370,10 +376,39 @@ function handleSubGift(data) {
 	);
 }
 
+function markUserCleared(userId) {
+	if (!userId) return;
+	const now = Date.now();
+	Widget.usersCleared.delete(userId);
+	Widget.usersCleared.set(userId, now + USER_CLEAR_TTL_MS);
+	while (Widget.usersCleared.size > MAX_CLEARED_USERS) {
+		const oldest = Widget.usersCleared.keys().next().value;
+		if (oldest === undefined) break;
+		Widget.usersCleared.delete(oldest);
+	}
+}
+
+function isUserCleared(userId) {
+	if (!userId) return false;
+	const expiresAt = Widget.usersCleared.get(userId);
+	if (expiresAt === undefined) return false;
+	if (expiresAt <= Date.now()) {
+		Widget.usersCleared.delete(userId);
+		return false;
+	}
+	return true;
+}
+
+function sanitizeClassToken(value, fallback) {
+	return typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value)
+		? value
+		: fallback;
+}
+
 function handleClearUser(data) {
 	const { target_user_id } = data;
-	// add user to usersCleared list, do not show alerts from them
-	Widget.usersCleared.add(target_user_id);
+	// add user to usersCleared list temporarily, do not show queued alerts from them
+	markUserCleared(target_user_id);
 	if (Widget.alertUserId === target_user_id) {
 		// user of current alert has been banned/timed out,
 		// immediately hide alert
@@ -406,8 +441,9 @@ function handleAlerts(userId, type, variables, validateAlert) {
 	// filter out alerts that contain these words
 	if (
 		hideWords.some(hideWord => {
+			if (typeof hideWord !== 'string' || !hideWord.trim()) return false;
 			return Object.values(variables).some(({ value }) => {
-				return value.toString().includes(hideWord);
+				return value != null && value.toString().includes(hideWord);
 			});
 		})
 	) {
@@ -455,6 +491,10 @@ function handleAlerts(userId, type, variables, validateAlert) {
 
 /** @param {VoidFunction} playAlertFunction */
 function queueAlert(playAlertFunction) {
+	if (Widget.alertQueue.length >= MAX_ALERT_QUEUE) {
+		return;
+	}
+
 	// add to queue
 	Widget.alertQueue.push(playAlertFunction);
 
@@ -470,10 +510,12 @@ function queueAlert(playAlertFunction) {
  * @param {{ text: string; accent?: boolean }[]} messageParts
  */
 function playAlert(userId, type, alertId, messageParts) {
-	if (Widget.usersCleared.has(userId)) {
+	if (isUserCleared(userId)) {
 		hideAlert({ immediate: true });
+		return;
 	}
 
+	const alertToken = ++Widget.activeAlertToken;
 	Widget.alertUserId = userId;
 	const alertElement = getAlertElement();
 	const getValue = createGetValueFunction(alertId, type);
@@ -509,12 +551,12 @@ function playAlert(userId, type, alertId, messageParts) {
 
 	// layout and animation settings
 
-	Widget.enterAnimation = getValue('enter') ?? 'bounceIn';
-	Widget.exitAnimation = getValue('exit') ?? 'bounceOut';
+	Widget.enterAnimation = sanitizeClassToken(getValue('enter'), 'bounceIn');
+	Widget.exitAnimation = sanitizeClassToken(getValue('exit'), 'bounceOut');
 
 	removeClassesWithPrefix('layout', 'animate');
 	addClass(
-		`layout_${getValue('layout') ?? 'below'}`,
+		`layout_${sanitizeClassToken(getValue('layout'), 'below')}`,
 		'animate__animated',
 		`animate__${Widget.enterAnimation}`,
 		'enter',
@@ -534,32 +576,36 @@ function playAlert(userId, type, alertId, messageParts) {
 	const imageIndex = images.length > 0 ? randomIndex(images) : undefined;
 
 	const audioElement = getAudioElement();
+	cancelVolumeFade(audioElement);
 	if (soundIndex === undefined) {
-		audioElement.pause();
+		resetMediaElement(audioElement);
 	} else {
 		const url = sounds[soundIndex];
 		const volume = soundVolumes[soundIndex] ?? 0.2;
 
-		audioElement.src = url;
 		audioElement.volume = 0;
-		audioElement.play();
 		audioElement.onloadstart = () => {
+			if (Widget.activeAlertToken !== alertToken) return;
 			if (useSoundFadeIn) {
 				smoothVolumeChange(audioElement, volume);
 			} else {
 				audioElement.volume = volume;
 			}
 		};
+		audioElement.src = url;
+		audioElement.play().catch(() => {});
 	}
 
-	const visual = getValue('visual') ?? 'none';
+	const visual = sanitizeClassToken(getValue('visual'), 'none');
 	removeClassesWithPrefix('visual');
-	addClass(`visual_${getValue('visual') ?? 'none'}`);
+	addClass(`visual_${visual}`);
 
 	if (visual === 'image') {
 		const imageElement = getImageElement();
+		resetMediaElement(getVideoElement());
 
 		if (imageIndex === undefined) {
+			imageElement.removeAttribute('src');
 			removeClass('visual_image');
 			addClass('visual_none');
 		} else {
@@ -568,9 +614,11 @@ function playAlert(userId, type, alertId, messageParts) {
 		}
 	} else if (visual === 'video') {
 		const videoElement = getVideoElement();
+		getImageElement().removeAttribute('src');
+		cancelVolumeFade(videoElement);
 
 		if (videoIndex === undefined) {
-			videoElement.pause();
+			resetMediaElement(videoElement);
 			removeClass('visual_video');
 			addClass('visual_none');
 		} else {
@@ -579,10 +627,9 @@ function playAlert(userId, type, alertId, messageParts) {
 			const volume =
 				soundIndex === undefined ? (videoVolumes[videoIndex] ?? 0.2) : 0;
 
-			videoElement.src = url;
 			videoElement.volume = 0;
-			videoElement.play();
 			videoElement.onloadstart = () => {
+				if (Widget.activeAlertToken !== alertToken) return;
 				if (volume) {
 					if (useSoundFadeIn) {
 						smoothVolumeChange(videoElement, volume);
@@ -591,13 +638,18 @@ function playAlert(userId, type, alertId, messageParts) {
 					}
 				}
 			};
+			videoElement.src = url;
+			videoElement.play().catch(() => {});
 		}
+	} else {
+		resetMediaElement(getVideoElement());
+		getImageElement().removeAttribute('src');
 	}
 
 	// text settings
 
 	[
-		['font-name', `"${getValue('font') ?? 'Nunito'}"`],
+		['font-name', JSON.stringify(String(getValue('font') ?? 'Nunito'))],
 		['font-weight', getValue('font-weight') ?? '700'],
 		['font-size', `${getValue('font-size') ?? 32}px`],
 		['text-align', `${getValue('text-align') ?? 'center'}`],
@@ -649,15 +701,31 @@ function playAlert(userId, type, alertId, messageParts) {
 
 	Widget.alertTimeout = setTimeout(
 		() => {
-			hideAlert({ useSoundFadeOut: getValue('sound-fade-out') ?? true });
+			hideAlert({
+				useSoundFadeOut: getValue('sound-fade-out') ?? true,
+				expectedToken: alertToken,
+			});
 		},
 		// alert duration handling
 		(getValue('duration') || 0) * 1000,
 	);
 }
 
-async function hideAlert({ immediate = false, useSoundFadeOut = true } = {}) {
+async function hideAlert({
+	immediate = false,
+	useSoundFadeOut = true,
+	expectedToken,
+} = {}) {
+	if (
+		expectedToken !== undefined &&
+		expectedToken !== Widget.activeAlertToken
+	) {
+		return;
+	}
+	const hideToken = ++Widget.activeAlertToken;
 	clearTimeout(Widget.alertTimeout);
+	Widget.alertTimeout = NaN;
+	Widget.alertUserId = '';
 	const alertElement = getAlertElement();
 	const audioElement = getAudioElement();
 	const videoElement = getVideoElement();
@@ -679,17 +747,17 @@ async function hideAlert({ immediate = false, useSoundFadeOut = true } = {}) {
 		}
 
 		await animationsFinished(getAlertElement());
+		if (Widget.activeAlertToken !== hideToken) {
+			return;
+		}
 	}
 
 	// clear all classes from alert
 	alertElement.classList.value = '';
 
-	// mute, pause, and reset playback time to 0 of audio and video
-	[getAudioElement(), getVideoElement()].forEach(mediaElement => {
-		mediaElement.volume = 0;
-		mediaElement.pause();
-		mediaElement.currentTime = 0;
-	});
+	// release audio, video, and image resources
+	[audioElement, videoElement].forEach(resetMediaElement);
+	getImageElement().removeAttribute('src');
 
 	// clear message
 	getMessageElement().replaceChildren();
@@ -736,11 +804,16 @@ async function parseSystemProxy(userId, displayName, message) {
 		return null;
 	}
 
-	const systemProxiedMessage = await getSystemProxiedMessage(
-		'twitch',
-		userId,
-		message,
-	);
+	let systemProxiedMessage = null;
+	try {
+		systemProxiedMessage = await getSystemProxiedMessage(
+			'twitch',
+			userId,
+			message,
+		);
+	} catch {
+		return null;
+	}
 
 	if (!systemProxiedMessage) {
 		return null;
@@ -777,6 +850,26 @@ function getMessageElement() {
 	return document.getElementById('message');
 }
 
+function cancelVolumeFade(element) {
+	const existing = VOLUME_FADE_TIMERS.get(element);
+	if (existing !== undefined) {
+		clearInterval(existing);
+		VOLUME_FADE_TIMERS.delete(element);
+	}
+}
+
+function resetMediaElement(mediaElement) {
+	cancelVolumeFade(mediaElement);
+	mediaElement.onloadstart = null;
+	mediaElement.volume = 0;
+	mediaElement.pause();
+	mediaElement.currentTime = 0;
+	mediaElement.removeAttribute('src');
+	if (typeof mediaElement.load === 'function') {
+		mediaElement.load();
+	}
+}
+
 /**
  * Reference: https://stackoverflow.com/a/13149848
  *
@@ -788,6 +881,7 @@ async function smoothVolumeChange(
 	newVolume,
 	{ duration = 500, interval = 25 } = {},
 ) {
+	cancelVolumeFade(element);
 	const originalVolume = element.volume;
 	const delta = newVolume - originalVolume;
 
@@ -805,9 +899,13 @@ async function smoothVolumeChange(
 			if (tick >= ticks) {
 				element.volume = newVolume;
 				clearInterval(timer);
+				if (VOLUME_FADE_TIMERS.get(element) === timer) {
+					VOLUME_FADE_TIMERS.delete(element);
+				}
 				resolve();
 			}
 		}, interval);
+		VOLUME_FADE_TIMERS.set(element, timer);
 	});
 }
 

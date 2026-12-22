@@ -5,6 +5,10 @@
 const slime2 = window.slime2;
 
 const EPOCH_DATE = new Date(0);
+const MAX_TRACKED_MESSAGES = 2000;
+const MAX_TRACKED_USERS = 1000;
+const COMPLEX_EMOTE_PATTERN = /[\s.,!]/;
+const TOKEN_SPLIT_PATTERN = /(\s+|[.,!]+)/;
 
 // for feColorMatrix
 const IDENTITY_COLOR_MATRIX = [
@@ -33,6 +37,7 @@ const Widget = {
 	usersCleared: new Map(),
 	lastChatClear: EPOCH_DATE,
 	lastPlayedSound: EPOCH_DATE,
+	soundAudio: null,
 };
 
 const Twitch = {
@@ -56,12 +61,45 @@ function createEmoteCatalog() {
 			seventv: new Map(),
 		},
 		thirdPartyEmotes: new Map(),
+		complexEmoteRegex: null,
 	};
 }
 
-const NO_THIRD_PARTY_EMOTES = new Map();
+const NO_EMOTE_CATALOG = {
+	thirdPartyEmotes: new Map(),
+	complexEmoteRegex: null,
+};
 const GIF_IMAGE_CLEANUP = new WeakMap();
+const MESSAGE_CLEANUP = new WeakMap();
 const IMAGE_LOAD_TIMEOUT = 5000;
+
+function addBoundedSet(set, value, maxSize) {
+	if (!value) return;
+	set.delete(value);
+	set.add(value);
+	while (set.size > maxSize) {
+		const oldest = set.keys().next().value;
+		if (oldest === undefined) break;
+		set.delete(oldest);
+	}
+}
+
+function setBoundedMap(map, key, value, maxSize) {
+	if (!key) return;
+	map.delete(key);
+	map.set(key, value);
+	while (map.size > maxSize) {
+		const oldest = map.keys().next().value;
+		if (oldest === undefined) break;
+		map.delete(oldest);
+	}
+}
+
+function sanitizeClassToken(value, fallback) {
+	return typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value)
+		? value
+		: fallback;
+}
 
 // Listeners
 // ***************************************************************************
@@ -94,6 +132,15 @@ function replaceEmoteLayer(catalog, provider, emotes, nameKey = 'name') {
 		...catalog.emoteLayers.ffz,
 		...catalog.emoteLayers.seventv,
 	]);
+	const complexNames = [];
+	for (const name of catalog.thirdPartyEmotes.keys()) {
+		if (COMPLEX_EMOTE_PATTERN.test(name)) {
+			complexNames.push(name);
+		}
+	}
+	complexNames.sort((a, b) => b.length - a.length);
+	catalog.complexEmoteRegex =
+		complexNames.length > 0 ? createEmoteRegex(complexNames) : null;
 }
 
 function applySevenTvCatalog(catalog, emotes, revision) {
@@ -142,6 +189,7 @@ function invalidateEmoteCatalog(catalog, clear = true) {
 		catalog.emoteLayers[provider] = new Map();
 	}
 	catalog.thirdPartyEmotes = new Map();
+	catalog.complexEmoteRegex = null;
 }
 
 function widgetDisconnectedListener() {
@@ -199,7 +247,10 @@ function widgetValuesListener(event) {
 	[
 		// quotation marks around font name is necessary
 		// to handle font names that contain spaces
-		['font-name', `"${Widget.values.get('font-name') ?? 'Inter'}"`],
+		[
+			'font-name',
+			JSON.stringify(String(Widget.values.get('font-name') ?? 'Inter')),
+		],
 		['font-size', `${Widget.values.get('font-size') ?? 14}px`],
 		['font-weight', Widget.values.get('font-weight') ?? 'normal'],
 		['max-width', `${Widget.values.get('max-width') ?? 500}px`],
@@ -211,7 +262,11 @@ function widgetValuesListener(event) {
 		],
 		[
 			'username-font-name',
-			`"${Widget.values.get('custom-username-font-name') ?? 'Inter'}"`,
+			JSON.stringify(
+				String(
+					Widget.values.get('custom-username-font-name') ?? 'Inter',
+				),
+			),
 		],
 		[
 			'username-font-weight',
@@ -237,7 +292,9 @@ function widgetValuesListener(event) {
 	});
 
 	removeClassesWithPrefix('username-color');
-	addClass(`username-color_${Widget.values.get('username-color')}`);
+	addClass(
+		`username-color_${sanitizeClassToken(Widget.values.get('username-color'), 'twitch')}`,
+	);
 
 	// shadow settings
 
@@ -288,11 +345,11 @@ function widgetValuesListener(event) {
 
 	removeClassesWithPrefix('arrangement', 'vertical', 'horizontal');
 	addClass(
-		`arrangement_${Widget.values.get('arrangement') ?? 'vertical'}`,
-		`vertical_${Widget.values.get('vertical-flow') ?? 'to-top'}`,
-		`vertical_${Widget.values.get('vertical-align') ?? 'left'}`,
-		`horizontal_${Widget.values.get('horizontal-flow') ?? 'to-left'}`,
-		`horizontal_${Widget.values.get('horizontal-align') ?? 'top'}`,
+		`arrangement_${sanitizeClassToken(Widget.values.get('arrangement'), 'vertical')}`,
+		`vertical_${sanitizeClassToken(Widget.values.get('vertical-flow'), 'to-top')}`,
+		`vertical_${sanitizeClassToken(Widget.values.get('vertical-align'), 'left')}`,
+		`horizontal_${sanitizeClassToken(Widget.values.get('horizontal-flow'), 'to-left')}`,
+		`horizontal_${sanitizeClassToken(Widget.values.get('horizontal-align'), 'top')}`,
 	);
 
 	// badge settings
@@ -349,9 +406,11 @@ function widgetValuesListener(event) {
 		toggleClass(className, value);
 	});
 
-	if (Widget.values.get('use-static-emotes')) {
+	const useStaticEmotes = !!Widget.values.get('use-static-emotes');
+	if (useStaticEmotes) {
 		releaseMessageGifs(widgetElement);
 	}
+	activateEmoteVariant(widgetElement, useStaticEmotes);
 
 	[
 		['multi-emote-size', Widget.values.get('multi-emote-size') ?? 2],
@@ -365,9 +424,20 @@ function widgetValuesListener(event) {
 	removeClassesWithPrefix('animation');
 	toggleClass('animation-smooth', Widget.values.get('smooth-enter') ?? true);
 	addClass(
-		`animation-enter_${Widget.values.get('enter-animation') ?? 'none'}`,
-		`animation-exit_${Widget.values.get('exit-animation') ?? 'none'}`,
+		`animation-enter_${sanitizeClassToken(Widget.values.get('enter-animation'), 'none')}`,
+		`animation-exit_${sanitizeClassToken(Widget.values.get('exit-animation'), 'none')}`,
 	);
+}
+
+function activateEmoteVariant(container, useStatic) {
+	const selector = useStatic ? '.emote.static' : '.emote.animated';
+	container?.querySelectorAll?.(selector)?.forEach(img => {
+		const deferred = img.dataset?.emoteSrc;
+		if (deferred && !img.getAttribute?.('src')) {
+			img.src = deferred;
+			delete img.dataset.emoteSrc;
+		}
+	});
 }
 
 async function widgetAccountsListener(event) {
@@ -694,15 +764,22 @@ async function handleChatMessage(data, eventDate, platform = 'twitch') {
 		message_type,
 	} = data;
 
+	const displayName =
+		typeof chatter_user_name === 'string' ? chatter_user_name : '';
+	const userLogin =
+		typeof chatter_user_login === 'string' ? chatter_user_login : '';
+	const messageText = typeof message?.text === 'string' ? message.text : '';
 	const userFilterType = Widget.values.get('user-filter-type') ?? 'deny';
 
 	// filter out users that don't match Allow Users
 	if (
 		userFilterType === 'allow' &&
 		!(Widget.values.get('allow-users') ?? []).some(allowName => {
+			if (typeof allowName !== 'string' || !allowName) return false;
+			const needle = allowName.toLowerCase();
 			return (
-				chatter_user_name.toLowerCase() === allowName.toLowerCase() ||
-				chatter_user_login.toLowerCase() === allowName.toLowerCase()
+				displayName.toLowerCase() === needle ||
+				userLogin.toLowerCase() === needle
 			);
 		})
 	) {
@@ -711,14 +788,22 @@ async function handleChatMessage(data, eventDate, platform = 'twitch') {
 
 	// filter out messages that start with these prefixes
 	for (const hidePrefix of Widget.values.get('hide-prefixes') ?? []) {
-		if (message.text.startsWith(hidePrefix)) {
+		if (
+			typeof hidePrefix === 'string' &&
+			hidePrefix &&
+			messageText.startsWith(hidePrefix)
+		) {
 			return;
 		}
 	}
 
 	// filter out messages that contain these words
 	for (const hideWord of Widget.values.get('hide-words') ?? []) {
-		if (message.text.toLowerCase().includes(hideWord.toLowerCase())) {
+		if (
+			typeof hideWord === 'string' &&
+			hideWord &&
+			messageText.toLowerCase().includes(hideWord.toLowerCase())
+		) {
 			return;
 		}
 	}
@@ -732,10 +817,11 @@ async function handleChatMessage(data, eventDate, platform = 'twitch') {
 		// filter out users that match Hide Users
 		if (
 			(Widget.values.get('hide-users') ?? []).some(hideName => {
+				if (typeof hideName !== 'string' || !hideName) return false;
+				const needle = hideName.toLowerCase();
 				return (
-					chatter_user_name.toLowerCase() ===
-						hideName.toLowerCase() ||
-					chatter_user_login.toLowerCase() === hideName.toLowerCase()
+					displayName.toLowerCase() === needle ||
+					userLogin.toLowerCase() === needle
 				);
 			})
 		) {
@@ -754,7 +840,9 @@ async function handleChatMessage(data, eventDate, platform = 'twitch') {
 	// get user's pronouns and system information
 	const [pronouns, proxiedMessage] = await Promise.all([
 		platform === 'twitch'
-			? getPronouns('twitch', chatter_user_id, chatter_user_login)
+			? getPronouns('twitch', chatter_user_id, userLogin).catch(
+					() => null,
+				)
 			: platform === 'altstream' &&
 				  typeof data.pronouns === 'string' &&
 				  data.pronouns.trim()
@@ -769,7 +857,7 @@ async function handleChatMessage(data, eventDate, platform = 'twitch') {
 					'twitch',
 					chatter_user_id,
 					message.fragments,
-				)
+				).catch(() => null)
 			: null,
 	]);
 
@@ -822,7 +910,7 @@ async function handleChatMessage(data, eventDate, platform = 'twitch') {
 			.append(
 				buildUserLabel(
 					proxiedMessage.member.name,
-					chatter_user_login,
+					userLogin,
 					proxiedMessage.pronouns?.split('/') ?? pronouns,
 					{ proxied: true },
 				),
@@ -832,9 +920,7 @@ async function handleChatMessage(data, eventDate, platform = 'twitch') {
 	// build user
 	messageTemplateClone
 		.querySelector('.user')
-		.append(
-			buildUserLabel(chatter_user_name, chatter_user_login, pronouns),
-		);
+		.append(buildUserLabel(displayName, userLogin, pronouns));
 
 	// build message text
 	/** @type {HTMLSpanElement} */
@@ -909,11 +995,11 @@ async function handleChatMessage(data, eventDate, platform = 'twitch') {
 		}
 	}
 
-	// wait for all images to load
+	// wait for active images to load
 	await Promise.allSettled(
-		[...messageTemplateClone.querySelectorAll('img').values()].map(
-			waitForMessageImage,
-		),
+		[...messageTemplateClone.querySelectorAll('img').values()]
+			.filter(img => img.getAttribute('src') || img.src)
+			.map(waitForMessageImage),
 	);
 
 	setTimeout(
@@ -933,7 +1019,7 @@ async function handleChatMessage(data, eventDate, platform = 'twitch') {
 				return;
 			}
 
-			displayMessage(messageTemplateClone, message_id);
+			displayMessage(messageTemplateClone, messageElement);
 
 			// sound handling
 			const soundSrc = Widget.values.get('sound');
@@ -946,9 +1032,16 @@ async function handleChatMessage(data, eventDate, platform = 'twitch') {
 
 				if (timeSinceLastSound > cooldown) {
 					// play sound once it passes the cooldown check
-					const audio = new Audio(soundSrc);
-					audio.volume = Widget.values.get('sound.volume') ?? 0.2;
-					audio.play();
+					if (!Widget.soundAudio) {
+						Widget.soundAudio = new Audio();
+					}
+					if (Widget.soundAudio.src !== soundSrc) {
+						Widget.soundAudio.src = soundSrc;
+					}
+					Widget.soundAudio.currentTime = 0;
+					Widget.soundAudio.volume =
+						Widget.values.get('sound.volume') ?? 0.2;
+					Widget.soundAudio.play().catch(() => {});
 					Widget.lastPlayedSound = now;
 				}
 			}
@@ -958,24 +1051,24 @@ async function handleChatMessage(data, eventDate, platform = 'twitch') {
 			const maxMessages = Widget.values.get('max-messages') ?? 50;
 			for (let i = 0; i < messages.length - maxMessages; i++) {
 				// hide the oldest visible messages
-				const messageElement = messages[i];
-				hideMessage(messageElement);
+				const oldMessageElement = messages[i];
+				hideMessage(oldMessageElement);
 			}
 
 			// message expiration handling
 			if (Widget.values.get('expire-messages')) {
-				setTimeout(
+				const expireTimer = setTimeout(
 					() => {
-						const messageElement = document
-							.getElementById('widget')
-							.querySelector(`[data-message-id='${message_id}']`);
-						if (messageElement) {
+						if (messageElement.isConnected) {
 							hideMessage(messageElement);
 						}
 					},
 					// hide after this many seconds
 					(Widget.values.get('hide-time') ?? 300) * 1000,
 				);
+				const state = MESSAGE_CLEANUP.get(messageElement) ?? {};
+				state.expireTimer = expireTimer;
+				MESSAGE_CLEANUP.set(messageElement, state);
 			}
 		},
 		// message delay handling
@@ -983,11 +1076,26 @@ async function handleChatMessage(data, eventDate, platform = 'twitch') {
 	);
 }
 
+function cleanupMessageElement(messageElement) {
+	if (!messageElement) return;
+	const state = MESSAGE_CLEANUP.get(messageElement);
+	if (state) {
+		if (state.observer) {
+			state.observer.disconnect();
+		}
+		if (state.expireTimer !== undefined) {
+			clearTimeout(state.expireTimer);
+		}
+		MESSAGE_CLEANUP.delete(messageElement);
+	}
+	releaseMessageGifs(messageElement);
+}
+
 /**
  * @param {DocumentFragment} messageTemplateClone
- * @param {string} messageId
+ * @param {HTMLElement} messageElement
  */
-function displayMessage(messageTemplateClone, messageId) {
+function displayMessage(messageTemplateClone, messageElement) {
 	/** @type {HTMLDivElement} */
 	const widgetBody = document.getElementById('widget');
 
@@ -996,6 +1104,10 @@ function displayMessage(messageTemplateClone, messageId) {
 		if (!entry) return;
 
 		observer.disconnect();
+		const state = MESSAGE_CLEANUP.get(messageElement);
+		if (state && state.observer === observer) {
+			state.observer = null;
+		}
 
 		const { inlineSize: width, blockSize: height } = entry.borderBoxSize[0];
 		const newMessageElement = entry.target;
@@ -1020,11 +1132,12 @@ function displayMessage(messageTemplateClone, messageId) {
 					.getElementById('widget')
 					.querySelectorAll('.message:not(.exit)');
 
-				for (const messageElement of visibleMessages) {
-					/** @type {HTMLElement} */
-					const parent = messageElement.offsetParent;
+				for (const visibleMessageElement of visibleMessages) {
+					/** @type {HTMLElement | null} */
+					const parent = visibleMessageElement.offsetParent;
+					if (!parent) continue;
 					const { offsetTop, offsetLeft, offsetHeight, offsetWidth } =
-						messageElement;
+						visibleMessageElement;
 
 					const top = offsetTop;
 					const left = offsetLeft;
@@ -1034,7 +1147,7 @@ function displayMessage(messageTemplateClone, messageId) {
 
 					if (top < 0 || left < 0 || bottom < 0 || right < 0) {
 						// found message clipping out of bounds
-						hideMessage(messageElement);
+						hideMessage(visibleMessageElement);
 					} else {
 						// all other messages are in bounds, skip processing them
 						return;
@@ -1046,19 +1159,18 @@ function displayMessage(messageTemplateClone, messageId) {
 
 	// append clone
 	widgetBody.appendChild(messageTemplateClone);
-	activateMessageGifs(
-		widgetBody.querySelector(`.message[data-message-id='${messageId}']`),
-	);
+	activateMessageGifs(messageElement);
 
 	// add observer
-	resizeObserver.observe(
-		widgetBody.querySelector(`.message[data-message-id='${messageId}']`),
-	);
+	const state = MESSAGE_CLEANUP.get(messageElement) ?? {};
+	state.observer = resizeObserver;
+	MESSAGE_CLEANUP.set(messageElement, state);
+	resizeObserver.observe(messageElement);
 }
 
 /** @param {HTMLElement} messageElement */
 function hideMessage(messageElement) {
-	releaseMessageGifs(messageElement);
+	cleanupMessageElement(messageElement);
 	// immediately remove element from DOM if no animation
 	if ((Widget.values.get('exit-animation') ?? 'none') === 'none') {
 		messageElement.remove();
@@ -1075,36 +1187,43 @@ function hideMessage(messageElement) {
 
 function handleChatMessageDelete(data) {
 	const { message_id } = data;
-	Widget.messagesDeleted.add(message_id);
-	const messageElement = document
-		.getElementById('widget')
-		.querySelector(`[data-message-id='${message_id}']`);
-	if (messageElement) {
-		releaseMessageGifs(messageElement);
-		messageElement.remove();
-	}
+	addBoundedSet(Widget.messagesDeleted, message_id, MAX_TRACKED_MESSAGES);
+	const widgetBody = document.getElementById('widget');
+	widgetBody?.querySelectorAll?.('.message')?.forEach(element => {
+		if (element.getAttribute?.('data-message-id') === message_id) {
+			cleanupMessageElement(element);
+			element.remove();
+		}
+	});
 }
 
 function handleChatClear(eventDate) {
 	Widget.lastChatClear = eventDate;
 	document
 		.getElementById('widget')
-		.querySelectorAll('.message')
-		.forEach(element => {
-			releaseMessageGifs(element);
+		?.querySelectorAll?.('.message')
+		?.forEach(element => {
+			cleanupMessageElement(element);
 			element.remove();
 		});
 }
 
 function handleChatClearUserMessages(data, eventDate) {
 	const { target_user_id } = data;
-	Widget.usersCleared.set(target_user_id, eventDate);
+	setBoundedMap(
+		Widget.usersCleared,
+		target_user_id,
+		eventDate,
+		MAX_TRACKED_USERS,
+	);
 	document
 		.getElementById('widget')
-		.querySelectorAll(`[data-user-id='${target_user_id}']`)
-		.forEach(element => {
-			releaseMessageGifs(element);
-			element.remove();
+		?.querySelectorAll?.('.message')
+		?.forEach(element => {
+			if (element.getAttribute?.('data-user-id') === target_user_id) {
+				cleanupMessageElement(element);
+				element.remove();
+			}
 		});
 }
 
@@ -1162,21 +1281,21 @@ function buildBadges(badges, platform = 'twitch') {
 		}
 		return badgeClones;
 	}
-	return badges.map(userBadge => {
+	const badgeClones = [];
+	for (const userBadge of badges) {
 		const badgeVersion = Twitch.badges
 			.get(userBadge.set_id)
 			?.versions.get(userBadge.id);
-
-		const badgeClone = cloneTemplate('badge-template');
-
-		if (badgeVersion) {
-			badgeClone
-				.querySelector('.badge')
-				.setAttribute('src', badgeVersion.image_url_4x);
+		if (!badgeVersion || !isSafeHttpsImageUrl(badgeVersion.image_url_4x)) {
+			continue;
 		}
-
-		return badgeClone;
-	});
+		const badgeClone = cloneTemplate('badge-template');
+		badgeClone
+			.querySelector('.badge')
+			.setAttribute('src', badgeVersion.image_url_4x);
+		badgeClones.push(badgeClone);
+	}
+	return badgeClones;
 }
 
 function isSafeHttpsImageUrl(source, maxLength = 2048) {
@@ -1315,81 +1434,108 @@ function waitForMessageImage(image) {
 	});
 }
 
+function resolveThirdPartyEmoteFragment(part, thirdPartyEmote) {
+	if (thirdPartyEmote.type === 'bttv') {
+		const { id, animated } = thirdPartyEmote.data;
+		return {
+			type: 'emote',
+			text: part,
+			srcAnimated: buildBttvEmoteImageUrl(id, animated),
+			srcStatic: buildBttvEmoteImageUrl(id, animated, {
+				useStatic: true,
+			}),
+		};
+	}
+	if (thirdPartyEmote.type === 'ffz') {
+		const { urls, animated: animatedUrls } = thirdPartyEmote.data;
+		return {
+			type: 'emote',
+			text: part,
+			srcAnimated: buildFfzEmoteImageUrl(urls, animatedUrls),
+			srcStatic: buildFfzEmoteImageUrl(urls, animatedUrls, {
+				useStatic: true,
+			}),
+		};
+	}
+	if (
+		thirdPartyEmote.type === 'seventv' ||
+		thirdPartyEmote.type === 'youtube' ||
+		thirdPartyEmote.type === 'altstream'
+	) {
+		const { srcAnimated, srcStatic } = thirdPartyEmote.data;
+		return {
+			type: 'emote',
+			text: part,
+			srcAnimated,
+			srcStatic,
+		};
+	}
+	return null;
+}
+
 /**
  * @param {{ type: 'text'; text: string }} textFragment
  * @returns {DocumentFragment[]}
  */
 function buildTextFragments(textFragment, platform = 'twitch') {
-	const { text } = textFragment;
+	const text = typeof textFragment?.text === 'string' ? textFragment.text : '';
 
-	const parsedFragments = [];
-	const thirdPartyEmotes =
+	const catalog =
 		platform === 'youtube'
-			? YouTube.thirdPartyEmotes
+			? YouTube
 			: platform === 'twitch'
-				? Twitch.thirdPartyEmotes
+				? Twitch
 				: platform === 'altstream'
-					? AltStream.thirdPartyEmotes
-					: NO_THIRD_PARTY_EMOTES;
+					? AltStream
+					: NO_EMOTE_CATALOG;
+	const { thirdPartyEmotes, complexEmoteRegex } = catalog;
 
-	const thirdPartyEmoteNames = Array.from(thirdPartyEmotes.keys());
-	if (thirdPartyEmoteNames.length === 0) {
+	if (thirdPartyEmotes.size === 0) {
 		return [buildParsedTextFragment({ type: 'text', text })];
 	}
 
-	text.split(createEmoteRegex(thirdPartyEmoteNames)).forEach(part => {
-		// ignore empty strings that occur due to the split
-		if (part === '') return;
-
-		const thirdPartyEmote = thirdPartyEmotes.get(part) ?? {};
-
-		if (thirdPartyEmote.type === 'bttv') {
-			const { id, animated } = thirdPartyEmote.data;
-			const srcAnimated = buildBttvEmoteImageUrl(id, animated);
-			const srcStatic = buildBttvEmoteImageUrl(id, animated, {
-				useStatic: true,
-			});
-			parsedFragments.push({
-				type: 'emote',
-				text: part,
-				srcAnimated,
-				srcStatic,
-			});
-		} else if (thirdPartyEmote.type === 'ffz') {
-			const { urls, animated: animatedUrls } = thirdPartyEmote.data;
-			const srcAnimated = buildFfzEmoteImageUrl(urls, animatedUrls);
-			const srcStatic = buildFfzEmoteImageUrl(urls, animatedUrls, {
-				useStatic: true,
-			});
-			parsedFragments.push({
-				type: 'emote',
-				text: part,
-				srcAnimated,
-				srcStatic,
-			});
-		} else if (thirdPartyEmote.type === 'seventv') {
-			const { srcAnimated, srcStatic } = thirdPartyEmote.data;
-			parsedFragments.push({
-				type: 'emote',
-				text: part,
-				srcAnimated,
-				srcStatic,
-			});
-		} else if (
-			thirdPartyEmote.type === 'youtube' ||
-			thirdPartyEmote.type === 'altstream'
-		) {
-			const { srcAnimated, srcStatic } = thirdPartyEmote.data;
-			parsedFragments.push({
-				type: 'emote',
-				text: part,
-				srcAnimated,
-				srcStatic,
-			});
-		} else {
-			parsedFragments.push({ type: 'text', text: part });
+	const parsedFragments = [];
+	let pendingText = '';
+	const flushText = () => {
+		if (pendingText !== '') {
+			parsedFragments.push({ type: 'text', text: pendingText });
+			pendingText = '';
 		}
-	});
+	};
+
+	const chunks = complexEmoteRegex ? text.split(complexEmoteRegex) : [text];
+	for (const chunk of chunks) {
+		if (chunk === '') continue;
+		const complexEmote = thirdPartyEmotes.get(chunk);
+		if (complexEmote && COMPLEX_EMOTE_PATTERN.test(chunk)) {
+			const resolved = resolveThirdPartyEmoteFragment(chunk, complexEmote);
+			if (resolved) {
+				flushText();
+				parsedFragments.push(resolved);
+				continue;
+			}
+		}
+
+		for (const token of chunk.split(TOKEN_SPLIT_PATTERN)) {
+			if (token === '') continue;
+			const singleEmote = !COMPLEX_EMOTE_PATTERN.test(token)
+				? thirdPartyEmotes.get(token)
+				: undefined;
+			if (singleEmote) {
+				const resolved = resolveThirdPartyEmoteFragment(
+					token,
+					singleEmote,
+				);
+				if (resolved) {
+					flushText();
+					parsedFragments.push(resolved);
+					continue;
+				}
+			}
+			pendingText += token;
+		}
+	}
+	flushText();
 
 	return parsedFragments.map(fragment => {
 		const fragmentClone =
@@ -1426,6 +1572,9 @@ function buildMentionFragment(mentionFragment) {
 function buildEmoteFragment(emoteFragment, platform = 'twitch') {
 	const { text, emote } = emoteFragment;
 	if (platform === 'tiktok') {
+		if (!isSafeHttpsImageUrl(emote?.url)) {
+			return buildParsedTextFragment({ type: 'text', text: text ?? '' });
+		}
 		return buildParsedEmoteFragment({
 			type: 'emote',
 			text,
@@ -1455,7 +1604,7 @@ function buildEmoteFragment(emoteFragment, platform = 'twitch') {
 				? Twitch.thirdPartyEmotes
 				: platform === 'altstream'
 					? AltStream.thirdPartyEmotes
-					: NO_THIRD_PARTY_EMOTES;
+					: NO_EMOTE_CATALOG.thirdPartyEmotes;
 	const thirdPartyEmote = thirdPartyEmotes.get(text) ?? {};
 
 	// allow third party emotes to override twitch emotes
@@ -1495,35 +1644,71 @@ function buildEmoteFragment(emoteFragment, platform = 'twitch') {
  * @returns {DocumentFragment}
  */
 function buildParsedEmoteFragment(parsedEmoteFragment) {
-	const { srcAnimated, srcStatic } = parsedEmoteFragment;
+	const { text, srcAnimated, srcStatic } = parsedEmoteFragment;
+	const safeAnimated = isSafeHttpsImageUrl(srcAnimated)
+		? srcAnimated
+		: isSafeHttpsImageUrl(srcStatic)
+			? srcStatic
+			: null;
+	const safeStatic = isSafeHttpsImageUrl(srcStatic)
+		? srcStatic
+		: safeAnimated;
+	if (!safeAnimated || !safeStatic) {
+		return buildParsedTextFragment({ type: 'text', text: text ?? '' });
+	}
 
 	const emoteClone = cloneTemplate('emote-fragment-template');
-	emoteClone.querySelector('.emote.animated').src = srcAnimated;
-	emoteClone.querySelector('.emote.static').src = srcStatic;
+	const useStatic = !!Widget.values.get('use-static-emotes');
+	const animatedImg = emoteClone.querySelector('.emote.animated');
+	const staticImg = emoteClone.querySelector('.emote.static');
+	if (useStatic) {
+		if (staticImg) staticImg.src = safeStatic;
+		if (animatedImg?.dataset) animatedImg.dataset.emoteSrc = safeAnimated;
+	} else {
+		if (animatedImg) animatedImg.src = safeAnimated;
+		if (staticImg?.dataset) staticImg.dataset.emoteSrc = safeStatic;
+	}
 
 	return emoteClone;
 }
 
 function buildCheermoteFragment(cheermoteFragment) {
-	const { cheermote } = cheermoteFragment;
-
-	const cheermoteClone = cloneTemplate('cheermote-fragment-template');
+	const { cheermote, text } = cheermoteFragment;
 
 	const tier = Twitch.cheermotes
 		.get(cheermote.prefix)
 		?.tiers.get(cheermote.tier);
-
-	if (tier) {
-		cheermoteClone.querySelector('.cheermote.animated').src =
-			tier.images.dark.animated['4'];
-		cheermoteClone.querySelector('.cheermote.static').src =
-			tier.images.dark.static['4'];
-		cheermoteClone.querySelector('.cheer-amount').textContent =
-			cheermote.bits;
-		cheermoteClone
-			.querySelector('.cheer-amount')
-			.style.setProperty('color', tier.color);
+	const animatedSrc = tier?.images?.dark?.animated?.['4'];
+	const staticSrc = tier?.images?.dark?.static?.['4'];
+	if (
+		!tier ||
+		(!isSafeHttpsImageUrl(animatedSrc) && !isSafeHttpsImageUrl(staticSrc))
+	) {
+		return buildParsedTextFragment({
+			type: 'text',
+			text: text ?? `${cheermote.prefix}${cheermote.bits}`,
+		});
 	}
+
+	const safeAnimated = isSafeHttpsImageUrl(animatedSrc)
+		? animatedSrc
+		: staticSrc;
+	const safeStatic = isSafeHttpsImageUrl(staticSrc) ? staticSrc : animatedSrc;
+	const useStatic = !!Widget.values.get('use-static-emotes');
+	const cheermoteClone = cloneTemplate('cheermote-fragment-template');
+	const animatedImg = cheermoteClone.querySelector('.cheermote.animated');
+	const staticImg = cheermoteClone.querySelector('.cheermote.static');
+	if (useStatic) {
+		if (staticImg) staticImg.src = safeStatic;
+		if (animatedImg?.dataset) animatedImg.dataset.emoteSrc = safeAnimated;
+	} else {
+		if (animatedImg) animatedImg.src = safeAnimated;
+		if (staticImg?.dataset) staticImg.dataset.emoteSrc = safeStatic;
+	}
+	cheermoteClone.querySelector('.cheer-amount').textContent = cheermote.bits;
+	cheermoteClone
+		.querySelector('.cheer-amount')
+		.style.setProperty('color', tier.color);
 
 	return cheermoteClone;
 }
@@ -1687,13 +1872,21 @@ async function checkFollowAge(userId, eventDate) {
 		return true;
 	}
 
-	const followDateString = await getTwitchFollowDate(userId);
+	let followDateString;
+	try {
+		followDateString = await getTwitchFollowDate(userId);
+	} catch {
+		return false;
+	}
 	if (!followDateString) {
 		// user isn't a follower
 		return false;
 	}
 
 	const followDate = new Date(followDateString);
+	if (Number.isNaN(followDate.getTime())) {
+		return false;
+	}
 
 	// follow age given in hours
 	const minFollowTime =
@@ -1717,7 +1910,13 @@ function buildTwitchEmoteImageUrl(
 	id,
 	{ format = 'default', theme_mode = 'dark', size = '3.0' } = {},
 ) {
-	return [BASE_TWITCH_EMOTE_URL, id, format, theme_mode, size].join('/');
+	return [
+		BASE_TWITCH_EMOTE_URL,
+		encodeURIComponent(String(id ?? '')),
+		format,
+		theme_mode,
+		size,
+	].join('/');
 }
 
 const BASE_BTTV_EMOTE_URL = 'https://cdn.betterttv.net/emote';
@@ -1735,7 +1934,7 @@ function buildBttvEmoteImageUrl(
 	hasAnimatedVariant,
 	{ useStatic = false, size = '3x' } = {},
 ) {
-	const urlParts = [BASE_BTTV_EMOTE_URL, id];
+	const urlParts = [BASE_BTTV_EMOTE_URL, encodeURIComponent(String(id ?? ''))];
 
 	// static only works if the emote was animated
 	if (hasAnimatedVariant && useStatic) urlParts.push('static');
@@ -1758,6 +1957,7 @@ function buildFfzEmoteImageUrl(
 	animatedUrls,
 	{ useStatic = false, size = '4' } = {},
 ) {
+	if (!urls) return '';
 	// urls['1'] is guaranteed, the others are not
 	let url = urls['1'];
 
@@ -1772,7 +1972,7 @@ function buildFfzEmoteImageUrl(
 		}
 
 		if (size === '4') {
-			url = urls['4'];
+			url = urls['4'] || url;
 			if (!useStatic) {
 				url = animatedUrls?.['4'] || url;
 			}
@@ -1845,31 +2045,139 @@ function darkTextColor(textColor) {
 	return accessibleTextColor(textColor, 'white');
 }
 
-/**
- * Given a text color and a background color of black or white, modifies the
- * color if needed to be accessible on that background using Color.js
- */
-function accessibleTextColor(textColor, backgroundColor) {
-	const targetTextColor = backgroundColor === 'black' ? 'white' : 'black';
+function parseRgbColor(input) {
+	if (typeof input !== 'string') return null;
+	const trimmed = input.trim().toLowerCase();
+	if (trimmed === 'black') return [0, 0, 0];
+	if (trimmed === 'white') return [1, 1, 1];
 
-	let newColor = textColor;
-
-	const potentialColors = Color.steps(textColor, targetTextColor, {
-		space: 'hsv',
-		outputSpace: 'srgb',
-		steps: 9,
-	});
-
-	for (const potentialColor of potentialColors) {
-		if (
-			Math.abs(Color.contrastAPCA(backgroundColor, potentialColor)) > 60
-		) {
-			newColor = potentialColor;
-			break;
+	const hexMatch = /^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.exec(
+		trimmed,
+	);
+	if (hexMatch) {
+		const hex = hexMatch[1];
+		if (hex.length === 3 || hex.length === 4) {
+			return [
+				parseInt(hex[0] + hex[0], 16) / 255,
+				parseInt(hex[1] + hex[1], 16) / 255,
+				parseInt(hex[2] + hex[2], 16) / 255,
+			];
 		}
+		return [
+			parseInt(hex.slice(0, 2), 16) / 255,
+			parseInt(hex.slice(2, 4), 16) / 255,
+			parseInt(hex.slice(4, 6), 16) / 255,
+		];
 	}
 
-	return new Color(newColor).toString({ format: 'hex' });
+	const rgbMatch =
+		/^rgba?\(\s*([0-9.]+)\s*[,\s]\s*([0-9.]+)\s*[,\s]\s*([0-9.]+)/i.exec(
+			trimmed,
+		);
+	if (rgbMatch) {
+		return [
+			Math.max(0, Math.min(255, Number(rgbMatch[1]))) / 255,
+			Math.max(0, Math.min(255, Number(rgbMatch[2]))) / 255,
+			Math.max(0, Math.min(255, Number(rgbMatch[3]))) / 255,
+		];
+	}
+
+	return null;
+}
+
+function rgbToHsv(r, g, b) {
+	const max = Math.max(r, g, b);
+	const min = Math.min(r, g, b);
+	const delta = max - min;
+	let h = 0;
+	if (delta > 0) {
+		if (max === r) h = ((g - b) / delta) % 6;
+		else if (max === g) h = (b - r) / delta + 2;
+		else h = (r - g) / delta + 4;
+		h *= 60;
+		if (h < 0) h += 360;
+	}
+	const s = max === 0 ? 0 : delta / max;
+	return [h, s, max];
+}
+
+function hsvToRgb(h, s, v) {
+	const c = v * s;
+	const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+	const m = v - c;
+	let r = 0,
+		g = 0,
+		b = 0;
+	if (h < 60) [r, g, b] = [c, x, 0];
+	else if (h < 120) [r, g, b] = [x, c, 0];
+	else if (h < 180) [r, g, b] = [0, c, x];
+	else if (h < 240) [r, g, b] = [0, x, c];
+	else if (h < 300) [r, g, b] = [x, 0, c];
+	else [r, g, b] = [c, 0, x];
+	return [r + m, g + m, b + m];
+}
+
+function rgbToHex([r, g, b]) {
+	const toByte = n =>
+		Math.max(0, Math.min(255, Math.round(n * 255)))
+			.toString(16)
+			.padStart(2, '0');
+	return `#${toByte(r)}${toByte(g)}${toByte(b)}`;
+}
+
+function apcaContrast(bgRgb, fgRgb) {
+	const luminance = ([r, g, b]) => {
+		const y =
+			0.2126729 * r ** 2.4 +
+			0.7151522 * g ** 2.4 +
+			0.072175 * b ** 2.4;
+		return y < 0.022 ? y + (0.022 - y) ** 1.414 : y;
+	};
+	const yBg = luminance(bgRgb);
+	const yTxt = luminance(fgRgb);
+	if (Math.abs(yBg - yTxt) < 0.0005) return 0;
+	if (yBg > yTxt) {
+		const sapc = (yBg ** 0.56 - yTxt ** 0.57) * 1.14;
+		return sapc < 0.1 ? 0 : (sapc - 0.027) * 100;
+	}
+	const sapc = (yBg ** 0.65 - yTxt ** 0.62) * 1.14;
+	return sapc > -0.1 ? 0 : (sapc + 0.027) * 100;
+}
+
+/**
+ * Given a text color and a background color of black or white, modifies the
+ * color if needed to be accessible on that background using local APCA contrast.
+ */
+function accessibleTextColor(textColor, backgroundColor) {
+	const targetTextColor = backgroundColor === 'black' ? '#ffffff' : '#000000';
+	try {
+		const bgRgb = parseRgbColor(backgroundColor);
+		const fgRgb = parseRgbColor(textColor);
+		if (!bgRgb || !fgRgb) return textColor || targetTextColor;
+
+		const [h, s, v] = rgbToHsv(fgRgb[0], fgRgb[1], fgRgb[2]);
+		const targetS = backgroundColor === 'black' ? 0 : s;
+		const targetV = backgroundColor === 'black' ? 1 : 0;
+
+		let selected = fgRgb;
+		const steps = 9;
+		for (let i = 0; i < steps; i++) {
+			const t = i / (steps - 1);
+			const candidate = hsvToRgb(
+				h,
+				s + (targetS - s) * t,
+				v + (targetV - v) * t,
+			);
+			if (Math.abs(apcaContrast(bgRgb, candidate)) > 60) {
+				selected = candidate;
+				break;
+			}
+			selected = candidate;
+		}
+		return rgbToHex(selected);
+	} catch {
+		return textColor || targetTextColor;
+	}
 }
 
 /**

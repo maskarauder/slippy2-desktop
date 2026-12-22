@@ -6,14 +6,50 @@ import logZodError from '@/helpers/zodError';
 import { useEffect, useRef } from 'react';
 import { z, type JSONType } from 'zod/mini';
 
+const BOT_RATE_BURST = 400;
+const BOT_RATE_PER_SEC = 100;
+const BOT_MAX_LOG_ITEMS = 20;
+const BOT_MAX_PAYLOAD_BYTES = 512 * 1024;
+
+type BotEntry = {
+	worker: Worker;
+	blobUrl: string;
+	tokens: number;
+	lastRefill: number;
+};
+
+function consumeBotRateToken(entry: BotEntry): boolean {
+	const now = Date.now();
+	const elapsed = Math.max(0, (now - entry.lastRefill) / 1000);
+	entry.tokens = Math.min(
+		BOT_RATE_BURST,
+		entry.tokens + elapsed * BOT_RATE_PER_SEC,
+	);
+	entry.lastRefill = now;
+	if (entry.tokens < 1) return false;
+	entry.tokens -= 1;
+	return true;
+}
+
+function payloadWithinLimit(data: unknown): boolean {
+	try {
+		return JSON.stringify(data).length <= BOT_MAX_PAYLOAD_BYTES;
+	} catch {
+		return false;
+	}
+}
+
 export default function useTwitchBot() {
 	const { addBotLog } = useBotsLogDispatch();
 	const widgetMetas = useWidgetMetas();
 	const { settings } = useSettings();
-	const twitchBots = useRef(new Map<string, Worker>());
+	const twitchBots = useRef(new Map<string, BotEntry>());
 
 	function disconnectBot(widgetId: string) {
-		twitchBots.current.get(widgetId)?.terminate();
+		const entry = twitchBots.current.get(widgetId);
+		if (!entry) return;
+		entry.worker.terminate();
+		URL.revokeObjectURL(entry.blobUrl);
 		twitchBots.current.delete(widgetId);
 	}
 
@@ -30,22 +66,41 @@ export default function useTwitchBot() {
 
 		// blob is necessary to deal with CORS
 		// https://gist.github.com/sterlingwes/077b685c22ad6bdc04464db454b5f9f9
-		const blob = new Blob([`importScripts("${botScriptUrl}")`]);
-
-		const bot = new Worker(URL.createObjectURL(blob));
+		const blob = new Blob([`importScripts(${JSON.stringify(botScriptUrl)})`]);
+		const blobUrl = URL.createObjectURL(blob);
+		const bot = new Worker(blobUrl);
+		const entry: BotEntry = {
+			worker: bot,
+			blobUrl,
+			tokens: BOT_RATE_BURST,
+			lastRefill: Date.now(),
+		};
 
 		bot.onmessage = async (
 			event: MessageEvent<{ type: string; data: Record<string, unknown> }>,
 		) => {
 			// return if event is formatted incorrectly
 			if (!event.data || !event.data.type || !event.data.data) return;
+			if (!consumeBotRateToken(entry)) return;
+			if (!payloadWithinLimit(event.data.data)) {
+				addBotLog(
+					widgetId,
+					['[slime2:bot]', 'Dropped oversized bot message.'],
+					'warn',
+				);
+				return;
+			}
 
 			const { type, data } = event.data;
 			try {
 				switch (type) {
 					case 'slime2:log': {
 						const { data: logData, level } = LogData.parse(data);
-						addBotLog(widgetId, logData, level);
+						addBotLog(
+							widgetId,
+							logData.slice(0, BOT_MAX_LOG_ITEMS),
+							level,
+						);
 
 						break;
 					}
@@ -73,21 +128,39 @@ export default function useTwitchBot() {
 		};
 
 		// timestamp for cache breaking
-		twitchBots.current.set(widgetId, bot);
+		twitchBots.current.set(widgetId, entry);
 
 		dispatchEvent(
 			new CustomEvent('bot-registration', { detail: { widgetId } }),
 		);
 	}
 
+	// terminate all workers on unmount
+	useEffect(() => {
+		const bots = twitchBots.current;
+		return () => {
+			for (const entry of bots.values()) {
+				entry.worker.terminate();
+				URL.revokeObjectURL(entry.blobUrl);
+			}
+			bots.clear();
+		};
+	}, []);
+
 	// bot connection hook
 	useEffect(() => {
-		// initial bot connect
+		const activeBotIds = new Set<string>();
 		Object.entries(widgetMetas).forEach(([widgetId, widgetMeta]) => {
 			if (widgetMeta.type.includes('bot')) {
+				activeBotIds.add(widgetId);
 				connectBot(widgetId);
 			}
 		});
+		for (const existingId of [...twitchBots.current.keys()]) {
+			if (!activeBotIds.has(existingId)) {
+				disconnectBot(existingId);
+			}
+		}
 
 		// disconnect and reconnect bot on core change
 		function widgetCoreChangeListener(
@@ -97,6 +170,8 @@ export default function useTwitchBot() {
 			const { widgetId } = event.detail;
 			if (widgetMetas[widgetId] && widgetMetas[widgetId].type.includes('bot')) {
 				connectBot(widgetId, true);
+			} else {
+				disconnectBot(widgetId);
 			}
 		}
 
@@ -134,7 +209,9 @@ export default function useTwitchBot() {
 					: `slime2:${event.type}`;
 			const newData = { widget_id: widgetId, ...data };
 
-			twitchBots.current.get(widgetId)?.postMessage({ type, data: newData });
+			twitchBots.current
+				.get(widgetId)
+				?.worker.postMessage({ type, data: newData });
 
 			if (settings.devMode && settings.logWidgetEvents) {
 				//? this causes delays for some reason so it's being disabled for now

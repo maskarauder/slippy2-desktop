@@ -1,8 +1,9 @@
 import axios from 'axios';
-import { BASE_DATA_URL, cacheBust } from './serverUrl';
+import { assertValidWidgetId, BASE_DATA_URL, cacheBust } from './serverUrl';
 
 const widgetApi = axios.create({
 	baseURL: BASE_DATA_URL,
+	allowAbsoluteUrls: false,
 });
 
 export async function getHtml(widgetId: string): Promise<string> {
@@ -22,7 +23,8 @@ export async function getMeta(widgetId: string): Promise<Meta> {
 }
 
 function createCorePath(id: string, path: string) {
-	return `/${id}/core/${path}`;
+	const safeId = assertValidWidgetId(id);
+	return `/${encodeURIComponent(safeId)}/core/${path}`;
 }
 
 export type Meta = {

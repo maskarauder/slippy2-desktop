@@ -21,8 +21,8 @@ impl WidgetAccess {
 			.lock()
 			.map_err(|_| "Widget access store is unavailable.")?;
 		if guard.is_none() {
-			let path = file::config_path(app).join("widget-access");
-			let stored = match file::load_json(path) {
+			let path = file::config_path(app).join("widget-access.json");
+			let stored = match std::fs::read_to_string(&path) {
 				Ok(json) => serde_json::from_str(&json)
 					.map_err(|_| "Widget access store is invalid.")?,
 				Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -84,17 +84,8 @@ impl WidgetAccess {
 			let json = serde_json::to_string(&next)
 				.map_err(|_| "Unable to encode widget access store.")?;
 			let path = file::config_path(app).join("widget-access");
-			file::save_json_atomic(&json, path.clone())
+			file::save_json_atomic_private(&json, path)
 				.map_err(|_| "Unable to save widget access store.")?;
-			#[cfg(unix)]
-			{
-				use std::os::unix::fs::PermissionsExt;
-				std::fs::set_permissions(
-					path.with_extension("json"),
-					std::fs::Permissions::from_mode(0o600),
-				)
-				.map_err(|_| "Unable to protect widget access store.")?;
-			}
 			*tokens = next;
 			Ok(token)
 		})

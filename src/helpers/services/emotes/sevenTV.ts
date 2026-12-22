@@ -49,6 +49,36 @@ function get<T>(
 	return task;
 }
 
+function safeHttpsEmoteUrl(url: string, fallback: string): string {
+	if (url.length <= 2048) {
+		if (typeof URL === 'function') {
+			try {
+				const parsed = new URL(url);
+				if (
+					parsed.protocol === 'https:' &&
+					!parsed.username &&
+					!parsed.password
+				) {
+					return parsed.toString();
+				}
+			} catch {
+				// Fall back to default CDN URL below.
+			}
+		} else if (
+			/^https:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?(?:\/[^\s@#?\\]*)?$/.test(url)
+		) {
+			return url;
+		}
+	}
+	return fallback;
+}
+
+function safeEmoteFilename(name: unknown, fallback: string): string {
+	return typeof name === 'string' && /^[A-Za-z0-9._-]{1,128}$/.test(name)
+		? name
+		: fallback;
+}
+
 export function normalizeSevenTvEmote(emote: RawEmote): SevenTvEmote {
 	const host = emote.data?.host;
 	const files = Array.isArray(host?.files) ? host.files : [];
@@ -61,17 +91,21 @@ export function normalizeSevenTvEmote(emote: RawEmote): SevenTvEmote {
 			continue;
 		if (!largestWebp || file.width > largestWebp.width) largestWebp = file;
 	}
-	const baseUrl =
+	const fallbackBase = `https://cdn.7tv.app/emote/${encodeURIComponent(emote.id)}`;
+	const rawBase =
 		typeof host?.url === 'string' && host.url
 			? `${host.url.startsWith('//') ? 'https:' : ''}${host.url}`.replace(
 					/\/$/,
 					'',
 				)
-			: `https://cdn.7tv.app/emote/${emote.id}`;
-	const animatedFilename = largestWebp?.name ?? '4x.webp';
-	const staticFilename =
+			: fallbackBase;
+	const baseUrl = safeHttpsEmoteUrl(rawBase, fallbackBase).replace(/\/$/, '');
+	const animatedFilename = safeEmoteFilename(largestWebp?.name, '4x.webp');
+	const staticFilename = safeEmoteFilename(
 		largestWebp?.static_name ??
-		(emote.data?.animated ? '4x_static.webp' : animatedFilename);
+			(emote.data?.animated ? '4x_static.webp' : animatedFilename),
+		animatedFilename,
+	);
 	return {
 		id: emote.id,
 		name: emote.name,

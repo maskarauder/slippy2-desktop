@@ -41,11 +41,21 @@ function setTitle(meta: Meta) {
 	document.title = title;
 }
 
+const ALLOWED_SCRIPT_ATTRIBUTES = new Set([
+	'type',
+	'integrity',
+	'crossorigin',
+	'defer',
+	'referrerpolicy',
+]);
+
 function loadCSS(meta: Meta, widgetId: string) {
 	meta.import?.css?.forEach(css => {
+		const href = generateImportURL(css, widgetId);
+		if (!href) return;
 		const linkElement = document.createElement('link');
 		linkElement.setAttribute('rel', 'stylesheet');
-		linkElement.setAttribute('href', generateImportURL(css, widgetId));
+		linkElement.setAttribute('href', href);
 		linkElement.setAttribute('type', 'text/css');
 		document.head.appendChild(linkElement);
 	});
@@ -54,17 +64,29 @@ function loadCSS(meta: Meta, widgetId: string) {
 async function loadJS(meta: Meta, widgetId: string) {
 	for (const js of meta.import?.js ?? []) {
 		const scriptElement = document.createElement('script');
+		let hasSrc = false;
 
 		if (typeof js === 'string') {
-			scriptElement.src = generateImportURL(js, widgetId);
+			const src = generateImportURL(js, widgetId);
+			if (!src) throw new Error('Invalid widget script import path.');
+			scriptElement.src = src;
+			hasSrc = true;
 		} else {
 			Object.entries(js).forEach(([attribute, value]) => {
-				if (attribute === 'src') {
-					scriptElement.src = generateImportURL(value, widgetId);
-				} else {
-					scriptElement.setAttribute(attribute, value);
+				const normalized = attribute.toLowerCase();
+				if (normalized === 'src') {
+					const src = generateImportURL(value, widgetId);
+					if (!src) throw new Error('Invalid widget script import path.');
+					scriptElement.src = src;
+					hasSrc = true;
+				} else if (ALLOWED_SCRIPT_ATTRIBUTES.has(normalized)) {
+					scriptElement.setAttribute(normalized, value);
 				}
 			});
+		}
+
+		if (!hasSrc) {
+			throw new Error('Widget script import is missing a valid src.');
 		}
 
 		scriptElement.async = false;
@@ -90,11 +112,42 @@ async function loadJS(meta: Meta, widgetId: string) {
 	}
 }
 
-function generateImportURL(fileName: string, widgetId: string) {
-	const url =
-		fileName.startsWith('http://') || fileName.startsWith('https://')
-			? fileName
-			: createDataUrl(widgetId, `core/${fileName}`);
+function generateImportURL(fileName: string, widgetId: string): string | null {
+	if (typeof fileName !== 'string' || !fileName.trim()) return null;
+	const trimmed = fileName.trim();
+	if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
+		try {
+			const parsed = new URL(trimmed);
+			if (parsed.username || parsed.password) return null;
+			const isLoopback =
+				parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+			if (parsed.protocol === 'https:' || (parsed.protocol === 'http:' && isLoopback)) {
+				return parsed.toString();
+			}
+			return null;
+		} catch {
+			return null;
+		}
+	}
 
-	return cacheBust(url);
+	if (
+		trimmed.startsWith('/') ||
+		trimmed.includes('\\') ||
+		trimmed.includes('?') ||
+		trimmed.includes('#') ||
+		/[\u0000-\u001f\u007f]/.test(trimmed)
+	) {
+		return null;
+	}
+	const segments = trimmed.split('/');
+	if (
+		segments.some(
+			segment =>
+				segment === '' || segment === '.' || segment === '..',
+		)
+	) {
+		return null;
+	}
+
+	return cacheBust(createDataUrl(widgetId, `core/${trimmed}`));
 }

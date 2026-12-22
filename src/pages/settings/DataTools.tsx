@@ -6,7 +6,7 @@ import { ToolButton, ToolSection } from '@/components/ToolControls';
 import useAccounts from '@/contexts/accounts/useAccounts';
 import useWidgetMetas from '@/contexts/widget_metas/useWidgetMetas';
 import useAppVersionQuery from '@/hooks/useAppVersionQuery';
-import { saveJson } from '@/helpers/commands';
+import { exportDiagnosticsJson } from '@/helpers/commands';
 import { buildDiagnostics } from '@/helpers/diagnostics';
 import { flushQueuedSaves } from '@/helpers/json/queueSaveJson';
 import { safeLogText } from '@/helpers/safeLog';
@@ -36,7 +36,7 @@ export default function DataTools() {
 		});
 		if (!destination) return;
 		const logs = await invoke<string>('read_recent_log');
-		await saveJson(
+		await exportDiagnosticsJson(
 			buildDiagnostics(version, accounts, widgets, logs),
 			destination,
 		);

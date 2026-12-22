@@ -15,7 +15,15 @@ export default function DialogProvider({ children }: Props.WithChildren) {
 	const [onBack, setOnBack] = useState<VoidFunction>();
 	const [title, setTitle] = useState<string>('Missing Title!');
 	const { settings } = useSettings();
-	const dialogStore = useDialogStore();
+	const dialogStore = useDialogStore({
+		setOpen(open) {
+			if (!open && !anyWidgetUpdating()) {
+				setComponent(null);
+				setOnCancel(undefined);
+				setOnBack(undefined);
+			}
+		},
+	});
 	const updatingWidget = useSyncExternalStore(
 		subscribeWidgetUpdates,
 		anyWidgetUpdating,
@@ -36,9 +44,9 @@ export default function DialogProvider({ children }: Props.WithChildren) {
 	) {
 		if (anyWidgetUpdating()) return;
 		setTitle(title);
-		closeDialog();
 		setComponent(component);
 		setOnCancel(() => onCancel);
+		setOnBack(undefined);
 		dialogStore.show();
 	}
 
@@ -61,6 +69,7 @@ export default function DialogProvider({ children }: Props.WithChildren) {
 
 			<AriakitDialog
 				store={dialogStore}
+				unmountOnHide
 				hideOnEscape={!updatingWidget}
 				hideOnInteractOutside={!updatingWidget}
 				className={clsx(

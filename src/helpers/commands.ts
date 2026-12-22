@@ -153,6 +153,16 @@ export async function saveJsonAtomic(
 	});
 }
 
+export async function exportDiagnosticsJson(
+	jsonObject: unknown,
+	destination: string,
+): Promise<void> {
+	return invoke('export_diagnostics_json', {
+		jsonString: JSON.stringify(jsonObject, null, '\t'),
+		destination,
+	});
+}
+
 export async function createWidgetFolder(
 	folderName?: string,
 	color?: string,

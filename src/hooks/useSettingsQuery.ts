@@ -6,5 +6,7 @@ export function useSettingsQuery() {
 		queryKey: ['settings'],
 		queryFn: loadSettings,
 		networkMode: 'always',
+		staleTime: Infinity,
+		refetchOnWindowFocus: false,
 	});
 }

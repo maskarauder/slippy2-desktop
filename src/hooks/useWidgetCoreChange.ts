@@ -7,9 +7,11 @@ export default function useWidgetCoreChange() {
 	const lastCoreChangeTimesRef = useRef(new Map<string, number>());
 
 	useEffect(() => {
+		let disposed = false;
 		const unlistenPromise = getCurrentWebviewWindow().listen<string>(
 			'widget-core-watch',
 			event => {
+				if (disposed) return;
 				const widgetId = event.payload;
 				if (isWidgetUpdating(widgetId)) return;
 				const timeNow = Date.now();
@@ -26,9 +28,12 @@ export default function useWidgetCoreChange() {
 		);
 
 		return () => {
-			unlistenPromise.then(unlisten => {
-				if (unlisten) unlisten();
-			});
+			disposed = true;
+			void unlistenPromise
+				.then(unlisten => {
+					if (unlisten) unlisten();
+				})
+				.catch(() => {});
 		};
 	}, []);
 }

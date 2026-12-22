@@ -248,7 +248,10 @@ export async function broadcastSharedWidgetStorageChange(
 }
 
 export function forgetSharedWidgetStorageSubscriber(widgetId: string) {
-	for (const widgetIds of subscribers.values()) widgetIds.delete(widgetId);
+	for (const [id, widgetIds] of subscribers.entries()) {
+		widgetIds.delete(widgetId);
+		if (widgetIds.size === 0) subscribers.delete(id);
+	}
 }
 
 async function getNamespace(widgetId: string) {

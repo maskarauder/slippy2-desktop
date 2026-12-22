@@ -10,7 +10,7 @@ import {
 	isWidgetUpdating,
 	widgetUpdateGeneration,
 } from '@/helpers/widgetUpdateState';
-import { useEffect, useReducer, useState } from 'react';
+import { useEffect, useReducer, useRef, useState } from 'react';
 import { WidgetValuesContext } from './useWidgetValues';
 import {
 	WidgetValuesDispatchContext,
@@ -29,18 +29,21 @@ export default function WidgetValuesProvider({
 }: Props.WithChildren<WidgetValuesProviderProps>) {
 	const [widgetValues, dispatch] = useReducer(widgetValuesReducer, {});
 	const [loading, setLoading] = useState(true);
+	const skipNextSync = useRef(false);
 
 	useEffect(() => {
 		let active = true;
+		setLoading(true);
 		const generation = widgetUpdateGeneration(id);
 		async function getWidgetValues() {
 			const values = await loadWidgetValues(id);
 			if (!active || widgetUpdateGeneration(id) !== generation) return;
+			skipNextSync.current = true;
 			dispatch({ type: 'replace', values });
 			setLoading(false);
 		}
 
-		getWidgetValues();
+		void getWidgetValues();
 		return () => {
 			active = false;
 		};
@@ -50,6 +53,7 @@ export default function WidgetValuesProvider({
 		function updated(event: CustomEventInit<AppliedWidgetUpdate>) {
 			const widget = event.detail?.widgets.find(w => w.widgetId === id);
 			if (!widget) return;
+			skipNextSync.current = true;
 			dispatch({ type: 'replace', values: widget.values });
 			setLoading(false);
 		}
@@ -71,6 +75,7 @@ export default function WidgetValuesProvider({
 			)
 				return;
 			const { values } = event.detail;
+			skipNextSync.current = true;
 			dispatch({ type: 'set-multiple', values });
 		}
 
@@ -79,19 +84,23 @@ export default function WidgetValuesProvider({
 		return () => {
 			removeEventListener('update-values', updateValuesListener);
 		};
-	}, []);
+	}, [id]);
 
 	// send and save on every widgetValue change after load
 	useEffect(() => {
+		if (skipNextSync.current) {
+			skipNextSync.current = false;
+			return;
+		}
 		if (
 			!loading &&
 			!isWidgetUpdating(id) &&
 			Object.keys(settings).length > 0
 		) {
-			sendWidgetValues(id, settings, widgetValues);
-			saveWidgetValues(id, widgetValues);
+			void sendWidgetValues(id, settings, widgetValues);
+			void saveWidgetValues(id, widgetValues);
 		}
-	}, [widgetValues, loading, settings]);
+	}, [id, widgetValues, loading, settings]);
 
 	return (
 		<WidgetValuesContext value={widgetValues}>

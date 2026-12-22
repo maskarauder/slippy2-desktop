@@ -13,7 +13,8 @@ import twitchApi from '@/helpers/services/twitch/twitchApi';
 import twitchAuth from '@/helpers/services/twitch/twitchAuth';
 import { Description, Field, Input, Label } from '@headlessui/react';
 import { writeText } from '@tauri-apps/plugin-clipboard-manager';
-import { useEffect, useState } from 'react';
+import axios from 'axios';
+import { useEffect, useRef, useState } from 'react';
 import type { AuthenticationContext, AuthenticationPages } from '.';
 import DialogCancelButton from '../DialogButton/DialogCancelButton';
 
@@ -24,6 +25,8 @@ export default function TwitchAuthPage() {
 	const { setPage } = usePage<AuthenticationPages>();
 
 	const accounts = useAccounts();
+	const accountsRef = useRef(accounts);
+	accountsRef.current = accounts;
 	const { addAccount } = useAccountsDispatch();
 
 	const [dcf, setDcf] = useState<{
@@ -33,72 +36,86 @@ export default function TwitchAuthPage() {
 		expires_in: number;
 		interval: number;
 	}>();
+	const [errorMessage, setErrorMessage] = useState<string | null>(null);
 	const [activating, setActivating] = useState(false);
 	const [fetchingUser, setFetchingUser] = useState(false);
 	const [copied, setCopied] = useState(false);
 
-	const statusMessage = activating
-		? 'Checking for authorization...'
-		: fetchingUser
-			? 'Authorized! Connecting account...'
-			: null;
+	const statusMessage = errorMessage
+		? errorMessage
+		: activating
+			? 'Checking for authorization...'
+			: fetchingUser
+				? 'Authorized! Connecting account...'
+				: null;
 
 	useEffect(() => {
-		twitchAuth.startDCF(type).then(response => {
-			setDcf(response.data);
-		});
-	}, []);
+		let cancelled = false;
+		setErrorMessage(null);
+		void twitchAuth
+			.startDCF(type)
+			.then(response => {
+				if (!cancelled) setDcf(response.data);
+			})
+			.catch(error => {
+				console.error('Failed to start Twitch device flow:', error);
+				if (!cancelled) {
+					setErrorMessage(
+						'Unable to start Twitch authorization. Close and try again.',
+					);
+				}
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [type]);
 
 	useEffect(() => {
 		if (!dcf) return;
 
-		const activationLoop = setInterval(async () => {
+		let cancelled = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		let pollDelayMs = Math.max(5000, (dcf.interval || 5) * 1000);
+		const expiresAt = Date.now() + Math.max(60, dcf.expires_in || 1800) * 1000;
+
+		async function poll() {
+			if (cancelled) return;
+			if (Date.now() >= expiresAt) {
+				setActivating(false);
+				setErrorMessage(
+					'Twitch activation code expired. Close and start again.',
+				);
+				return;
+			}
 			try {
 				const activationResponse = await twitchAuth.obtainDCFTokens(
 					type,
-					dcf.device_code,
+					dcf!.device_code,
 				);
-				clearInterval(activationLoop);
+				if (cancelled) return;
 
 				// successful response, user has authorized
 				setActivating(false);
 				setFetchingUser(true);
-
-				console.debug(
-					'Twitch activation successful:',
-					activationResponse.data,
-					'\nValidating tokens...',
-				);
 
 				try {
 					const { access_token, refresh_token, scope } =
 						activationResponse.data;
 					const validationResponse =
 						await twitchAuth.validateAccessToken(access_token);
-
-					console.debug(
-						'Twitch access token validated:',
-						validationResponse.data,
-						'\nSaving tokens...',
-					);
+					if (cancelled) return;
 
 					const { user_id } = validationResponse.data;
 					const accountId = generateAccountId(SERVICE, type, user_id);
 
-					const tokens = await setTokens(
-						accountId,
-						access_token,
-						refresh_token,
-					);
-
-					console.debug('Twitch tokens saved:', tokens, '\nFetching User...');
+					await setTokens(accountId, access_token, refresh_token);
+					if (cancelled) return;
 
 					const userResponse = await twitchApi.getUser(accountId, user_id);
+					if (cancelled) return;
 					const user = userResponse.data.data[0]!;
-					const existingAccount: Account | undefined = accounts[accountId];
-
-					console.debug('Twitch user fetched:', userResponse.data);
-					console.debug('Existing account:', existingAccount);
+					const existingAccount: Account | undefined =
+						accountsRef.current[accountId];
 
 					const account: Account = {
 						id: accountId,
@@ -119,19 +136,61 @@ export default function TwitchAuthPage() {
 					setPage('success');
 				} catch (error) {
 					console.error(error);
+					if (!cancelled) {
+						setFetchingUser(false);
+						setErrorMessage(
+							'Failed to complete Twitch account setup. Close and retry.',
+						);
+					}
 				}
-			} catch {
-				// user hasn't authorized yet, continue loop
+				return;
+			} catch (error) {
+				if (cancelled) return;
+				if (axios.isAxiosError(error)) {
+					const errCode = (
+						error.response?.data as { message?: string; error?: string } | undefined
+					)?.message;
+					if (errCode === 'slow_down') {
+						pollDelayMs = Math.min(pollDelayMs + 5000, 30_000);
+					} else if (
+						errCode === 'expired_token' ||
+						errCode === 'invalid device code'
+					) {
+						setActivating(false);
+						setErrorMessage(
+							'Twitch activation code expired. Close and start again.',
+						);
+						return;
+					}
+				}
 			}
-		}, 2000); // check every 2 seconds
+
+			if (!cancelled) {
+				timer = setTimeout(() => {
+					void poll();
+				}, pollDelayMs);
+			}
+		}
+
+		timer = setTimeout(() => {
+			void poll();
+		}, pollDelayMs);
 
 		return () => {
-			clearInterval(activationLoop);
+			cancelled = true;
+			clearTimeout(timer);
 		};
-	}, [dcf]);
+	}, [dcf, type, addAccount, setAccountId, setPage]);
 
 	if (!dcf) {
-		return <p>Loading Twitch Activation...</p>;
+		return (
+			<div className='flex w-full flex-1 flex-col gap-6'>
+				<p>{errorMessage ?? 'Loading Twitch Activation...'}</p>
+				<div className='flex justify-end'>
+					<DialogCancelButton />
+				</div>
+			</div>
+		);
 	}
 
 	return (

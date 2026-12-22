@@ -43,18 +43,20 @@ fn get_log_file_name() -> String {
 	LOG_FILE_NAME.get().unwrap().clone()
 }
 
+pub type SecretEntries = Arc<Mutex<HashMap<String, Arc<keyring::Entry>>>>;
+
 #[derive(Default)]
 struct AppState {
-	secret_entries: Mutex<HashMap<String, Arc<keyring::Entry>>>,
+	secret_entries: SecretEntries,
 	accounts: RwLock<HashMap<String, account::Account>>,
 }
 
-#[tokio::main]
-async fn main() {
+fn main() {
 	tls::initialize();
 
 	#[cfg(target_os = "linux")]
 	{
+		// Safe here because main() is single-threaded before Tauri starts any runtime.
 		// blank screen fix for linux
 		// related to this issue https://github.com/tauri-apps/tauri/issues/10749
 		unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
@@ -242,7 +244,11 @@ async fn main() {
 			)?;
 
 			let watch_path = file::tiles_path(&app_handle);
-			tokio::task::spawn(watcher::async_watch(watch_path));
+			tauri::async_runtime::spawn(async move {
+				if let Err(error) = watcher::async_watch(watch_path).await {
+					log::error!("Widget core watcher stopped: {error}");
+				}
+			});
 
 			Ok(())
 		})
@@ -252,6 +258,7 @@ async fn main() {
 			updater::install_prepared_update,
 			updater::discard_prepared_update,
 			commands::diagnostics::read_recent_log,
+			commands::diagnostics::export_diagnostics_json,
 			commands::backup::export_app_backup,
 			commands::backup::preview_app_restore,
 			commands::backup::cancel_app_restore,

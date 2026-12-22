@@ -15,6 +15,17 @@ export const DEFAULT_VOLUME = 0.2;
 
 // functions
 
+const SAFE_LEGACY_MEDIA_NAME = /^[A-Za-z0-9._ -]{1,200}$/;
+
+function validLegacyMediaFileName(fileName: string | undefined): fileName is string {
+	return (
+		typeof fileName === 'string' &&
+		fileName !== '.' &&
+		fileName !== '..' &&
+		SAFE_LEGACY_MEDIA_NAME.test(fileName)
+	);
+}
+
 export async function loadWidgetValues(id: string): Promise<WidgetValues> {
 	try {
 		const json = await loadJson(await widgetValuesPath(id));
@@ -30,16 +41,22 @@ export async function loadWidgetValues(id: string): Promise<WidgetValues> {
 						value.startsWith(LEGACY_LOCAL_MEDIA_PREFIX)
 					) {
 						// move legacy media to shared media folder
-						const [_local, fileName] = value.split(':');
+						const fileName = value.slice(LEGACY_LOCAL_MEDIA_PREFIX.length);
+						if (!validLegacyMediaFileName(fileName)) {
+							console.warn(
+								`Skipping unsafe legacy media reference for widget ${id}.`,
+							);
+							return;
+						}
 						try {
 							const newFileName = await moveLegacyMediaToGallery(
 								id,
-								fileName ?? '',
+								fileName,
 							);
 							widgetValues[key] = createWidgetMediaGalleryValue(newFileName);
 						} catch (error) {
 							console.error(`Media file (${value}) migration error! ${error}`);
-							widgetValues[key] = createWidgetMediaGalleryValue(fileName ?? '');
+							widgetValues[key] = createWidgetMediaGalleryValue(fileName);
 						}
 					} else if (Array.isArray(value)) {
 						const newArrayValue = await Promise.all(
@@ -49,18 +66,26 @@ export async function loadWidgetValues(id: string): Promise<WidgetValues> {
 									item.startsWith(LEGACY_LOCAL_MEDIA_PREFIX)
 								) {
 									// move legacy media to shared media folder
-									const [_local, fileName] = item.split(':');
+									const fileName = item.slice(
+										LEGACY_LOCAL_MEDIA_PREFIX.length,
+									);
+									if (!validLegacyMediaFileName(fileName)) {
+										console.warn(
+											`Skipping unsafe legacy media reference for widget ${id}.`,
+										);
+										return item;
+									}
 									try {
 										const newFileName = await moveLegacyMediaToGallery(
 											id,
-											fileName ?? '',
+											fileName,
 										);
 										return createWidgetMediaGalleryValue(newFileName);
 									} catch (error) {
 										console.error(
 											`Media file (${item}) migration error! ${error}`,
 										);
-										return createWidgetMediaGalleryValue(fileName ?? '');
+										return createWidgetMediaGalleryValue(fileName);
 									}
 								} else {
 									return item;

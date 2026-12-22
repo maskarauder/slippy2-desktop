@@ -19,20 +19,22 @@ export default function MediaPreview({
 	const audioRef = useRef<HTMLAudioElement>(null);
 
 	useEffect(() => {
+		const video = videoRef.current;
+		const audio = audioRef.current;
 		function updateVolume() {
-			if (videoRef.current) videoRef.current.volume = volume;
-			if (audioRef.current) audioRef.current.volume = volume;
+			if (video) video.volume = volume;
+			if (audio) audio.volume = volume;
 		}
 
 		updateVolume();
-		videoRef.current?.addEventListener('loadstart', updateVolume);
-		audioRef.current?.addEventListener('loadstart', updateVolume);
+		video?.addEventListener('loadstart', updateVolume);
+		audio?.addEventListener('loadstart', updateVolume);
 
 		return () => {
-			videoRef.current?.removeEventListener('loadstart', updateVolume);
-			audioRef.current?.removeEventListener('loadstart', updateVolume);
+			video?.removeEventListener('loadstart', updateVolume);
+			audio?.removeEventListener('loadstart', updateVolume);
 		};
-	}, [volume, videoRef.current, audioRef.current]);
+	}, [volume, type, src]);
 
 	switch (type) {
 		case 'image':

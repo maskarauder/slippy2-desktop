@@ -6,12 +6,13 @@ use crate::{
 	session_tasks::{SessionTasks, guard_reader},
 };
 use serde::Serialize;
+use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
 use tokio::time::sleep;
 
 #[derive(Default)]
 pub struct AltStreamConnections {
-	tasks: SessionTasks,
+	tasks: Arc<SessionTasks>,
 }
 
 impl AltStreamConnections {
@@ -25,6 +26,7 @@ impl AltStreamConnections {
 	) {
 		let task_account_id = account_id.clone();
 		let task_session_id = session_id.clone();
+		let tasks_cleanup = self.tasks.clone();
 		self.tasks
 			.replace(account_id, session_id, || {
 				tokio::spawn(async move {
@@ -58,6 +60,9 @@ impl AltStreamConnections {
 						);
 						sleep(MAX_RETRY_DELAY).await;
 					}
+					tasks_cleanup
+						.finish(&task_account_id, &task_session_id)
+						.await;
 				})
 			})
 			.await;

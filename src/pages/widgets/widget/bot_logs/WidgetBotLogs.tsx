@@ -143,7 +143,18 @@ function LogLine({ level, date, data, onClick, selected }: LogLineProps) {
 					`[${TIME_FORMATTER.format(date)}]`,
 					`[${level.toUpperCase()}]`,
 					...data.map(item => {
-						return JSON.stringify(item, null, '\t');
+						try {
+							return JSON.stringify(
+								item,
+								(_key, value) =>
+									typeof value === 'bigint'
+										? value.toString()
+										: value,
+								'\t',
+							);
+						} catch {
+							return String(item);
+						}
 					}),
 				].join(' ')}
 			</p>

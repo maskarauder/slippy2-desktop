@@ -17,7 +17,17 @@ pub async fn start_tiktok_live(
 	state: State<'_, AppState>,
 	connections: State<'_, tiktok::TikTokConnections>,
 ) -> Result<(), String> {
-	let stored_tokens = get_secret(state, &account_id).map_err(|_| {
+	let entries = state.secret_entries.clone();
+	let key = account_id.clone();
+	let stored_tokens = tauri::async_runtime::spawn_blocking(move || {
+		get_secret(&entries, &key)
+	})
+	.await
+	.map_err(|_| {
+		"Unable to read the TikTok API key from the credential store."
+			.to_string()
+	})?
+	.map_err(|_| {
 		"Unable to read the TikTok API key from the credential store."
 			.to_string()
 	})?;
@@ -58,8 +68,14 @@ pub async fn lookup_tiktok_user_id(
 	username: String,
 	state: State<'_, AppState>,
 ) -> Result<String, String> {
-	let stored = get_secret(state, &account_id)
-		.map_err(|_| "TIKTOK_LOOKUP_CREDENTIALS".to_string())?;
+	let entries = state.secret_entries.clone();
+	let key = account_id.clone();
+	let stored = tauri::async_runtime::spawn_blocking(move || {
+		get_secret(&entries, &key)
+	})
+	.await
+	.map_err(|_| "TIKTOK_LOOKUP_CREDENTIALS".to_string())?
+	.map_err(|_| "TIKTOK_LOOKUP_CREDENTIALS".to_string())?;
 	let tokens: StoredTokens = serde_json::from_str(&stored)
 		.map_err(|_| "TIKTOK_LOOKUP_CREDENTIALS".to_string())?;
 	crate::tiktok_lookup::lookup_user_id(&username, &tokens.access_token).await

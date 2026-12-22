@@ -6,6 +6,8 @@ export function useSystemFontsQuery() {
 		queryKey: ['systemFonts'],
 		queryFn: preloadFonts,
 		networkMode: 'always',
+		staleTime: Infinity,
+		refetchOnWindowFocus: false,
 	});
 }
 

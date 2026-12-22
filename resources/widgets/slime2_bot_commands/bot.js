@@ -6,6 +6,33 @@
 const RequestMap = new Map();
 
 const EPOCH_DATE = new Date(0);
+const MAX_TRACKED_MESSAGES = 2000;
+const MAX_TRACKED_USERS = 1000;
+const MAX_PENDING_REQUESTS = 64;
+const REQUEST_TIMEOUT_MS = 30000;
+let requestSequence = 0;
+
+function addBoundedSet(set, value, maxSize) {
+	if (!value) return;
+	set.delete(value);
+	set.add(value);
+	while (set.size > maxSize) {
+		const oldest = set.keys().next().value;
+		if (oldest === undefined) break;
+		set.delete(oldest);
+	}
+}
+
+function setBoundedMap(map, key, value, maxSize) {
+	if (!key) return;
+	map.delete(key);
+	map.set(key, value);
+	while (map.size > maxSize) {
+		const oldest = map.keys().next().value;
+		if (oldest === undefined) break;
+		map.delete(oldest);
+	}
+}
 
 const Widget = {
 	readAccount: { id: '', serviceId: '' },
@@ -56,6 +83,12 @@ function messageListener(message) {
 
 function widgetValuesListener(event) {
 	Widget.values = new Map(Object.entries(event.data));
+	const activeCommands = new Set(Widget.values.get('commands-list') ?? []);
+	for (const commandId of Widget.lastSent.keys()) {
+		if (!activeCommands.has(commandId)) {
+			Widget.lastSent.delete(commandId);
+		}
+	}
 }
 
 function widgetAccountsListener(event) {
@@ -91,9 +124,11 @@ function twitchEventListener(event) {
 function responseListener(event) {
 	const { type, response, request_id } = event.data;
 
-	// find and resolve the related promise
 	const resolveReject = RequestMap.get(request_id);
 	if (!resolveReject) return;
+
+	// delete the related resolver before invoking it
+	RequestMap.delete(request_id);
 
 	const [resolve, reject] = resolveReject;
 	if (response instanceof Object && 'error' in response) {
@@ -101,9 +136,6 @@ function responseListener(event) {
 	} else {
 		resolve(response);
 	}
-
-	// delete the related resolver
-	RequestMap.delete(request_id);
 }
 
 // Twitch Event Handlers
@@ -181,29 +213,19 @@ async function handleChatMessage(data, eventDate) {
 		let argumentError = false;
 		const messageArguments = message.text
 			.substring(endIndex)
-			.split(' ')
-			.filter(word => {
-				return word.trim() !== '';
-			});
-		const args = message.text.substring(endIndex).split(' ');
-		for (let i = 1; i < 10; i++) {
-			const pattern = `{${i}}`;
-			if (reply.includes(pattern)) {
-				/** @type {string} */
-				const messageArgument = messageArguments[i - 1];
-				if (!messageArgument) {
-					// argument specified in reply but missing in message
-					argumentError = true;
-					break;
-				}
-				reply = reply.replaceAll(
-					pattern,
-					messageArgument.startsWith('@') && messageArgument.length > 1
-						? messageArgument.substring(1)
-						: messageArgument,
-				);
+			.split(/\s+/)
+			.filter(word => word !== '');
+		reply = reply.replace(/\{([1-9])\}/g, (_match, indexText) => {
+			const messageArgument = messageArguments[Number(indexText) - 1];
+			if (!messageArgument) {
+				// argument specified in reply but missing in message
+				argumentError = true;
+				return '';
 			}
-		}
+			return messageArgument.startsWith('@') && messageArgument.length > 1
+				? messageArgument.substring(1)
+				: messageArgument;
+		});
 
 		if (argumentError) {
 			continue;
@@ -244,7 +266,12 @@ async function handleChatMessage(data, eventDate) {
 
 			if (userFollowDateString === undefined) {
 				// cache for the other command checks
-				userFollowDateString = await getTwitchFollowDate(userId);
+				try {
+					userFollowDateString =
+						await getTwitchFollowDate(chatter_user_id);
+				} catch {
+					userFollowDateString = null;
+				}
 			}
 
 			const minFollowHours = getValue('follow-age') ?? 0;
@@ -275,8 +302,14 @@ async function handleChatMessage(data, eventDate) {
 		}
 
 		// set global and user last sent dates for cooldown checks
-		Widget.lastSent.get(commandId).set('global', eventDate);
-		Widget.lastSent.get(commandId).set(chatter_user_id, eventDate);
+		const commandCooldowns = Widget.lastSent.get(commandId);
+		commandCooldowns.set('global', eventDate);
+		setBoundedMap(
+			commandCooldowns,
+			chatter_user_id,
+			eventDate,
+			MAX_TRACKED_USERS,
+		);
 
 		// send reply and skip processing of other commands
 		sendReply(reply, message_id);
@@ -286,7 +319,7 @@ async function handleChatMessage(data, eventDate) {
 
 function handleChatMessageDelete(data) {
 	const { message_id } = data;
-	Widget.messagesDeleted.add(message_id);
+	addBoundedSet(Widget.messagesDeleted, message_id, MAX_TRACKED_MESSAGES);
 }
 
 function handleChatClear(eventDate) {
@@ -295,7 +328,12 @@ function handleChatClear(eventDate) {
 
 function handleChatClearUserMessages(data, eventDate) {
 	const { target_user_id } = data;
-	Widget.usersCleared.set(target_user_id, eventDate);
+	setBoundedMap(
+		Widget.usersCleared,
+		target_user_id,
+		eventDate,
+		MAX_TRACKED_USERS,
+	);
 }
 
 // Requests
@@ -368,7 +406,7 @@ function findEndIndex(messageText, prefixes, keywords) {
 
 	if (regexParts.length === 0) {
 		// no prefixes or keywords defined
-		return false;
+		return null;
 	}
 
 	// case insensitive regex for checking both prefixes and keywords
@@ -437,10 +475,13 @@ function followAgeCheck(followDateString, eventDate, minFollowHours) {
 	}
 
 	const followDate = new Date(followDateString);
+	if (Number.isNaN(followDate.getTime())) {
+		return false;
+	}
 	const minFollowTime = minFollowHours * 60 * 60 * 1000;
 	const userFollowTime = eventDate.getTime() - followDate.getTime();
 
-	return userFollowTime > minFollowHours;
+	return userFollowTime >= minFollowTime;
 }
 
 /**
@@ -450,24 +491,31 @@ function followAgeCheck(followDateString, eventDate, minFollowHours) {
  * @param {string} parentMessageId
  */
 function sendReply(replyMessage, parentMessageId) {
-	const promiseId = `${parentMessageId}_${Date.now()}`;
+	const promiseId = `${parentMessageId}_${Date.now()}_${++requestSequence}`;
 
-	const replyPromise = async () => {
+	const replyPromise = (async () => {
 		try {
 			const response = await sendChatMessage(replyMessage, parentMessageId);
-			const botMessageId = response.message_id;
+			const botMessageId = response?.message_id;
 			// save botMessageId to ensure that the bot ignores
 			// messages that it had sent through this widget
-			Widget.botMessageIds.add(botMessageId);
+			if (botMessageId) {
+				addBoundedSet(
+					Widget.botMessageIds,
+					botMessageId,
+					MAX_TRACKED_MESSAGES,
+				);
+			}
+		} catch (error) {
+			console.warn('Failed to send bot reply:', error);
 		} finally {
 			// promise settled, delete from external map
 			Widget.replyPromises.delete(promiseId);
 		}
-	};
+	})();
 
 	// add promise to external map
 	Widget.replyPromises.set(promiseId, replyPromise);
-	replyPromise();
 }
 
 /**
@@ -487,10 +535,31 @@ function getMultiSectionValue(subsectionId, settingId) {
  * @param {any} payload - Request data
  */
 async function sendRequest(type, payload) {
-	const requestId = `${type}_${Date.now()}`;
+	if (RequestMap.size >= MAX_PENDING_REQUESTS) {
+		throw new Error('Too many pending widget requests.');
+	}
+	const requestId = `${type}_${Date.now()}_${++requestSequence}`;
 
 	return new Promise((resolve, reject) => {
-		RequestMap.set(requestId, [resolve, reject]);
+		const cleanup = () => {
+			clearTimeout(timeout);
+			RequestMap.delete(requestId);
+		};
+		const timeout = setTimeout(() => {
+			cleanup();
+			reject(new Error(`Widget request timed out: ${type}`));
+		}, REQUEST_TIMEOUT_MS);
+
+		RequestMap.set(requestId, [
+			value => {
+				cleanup();
+				resolve(value);
+			},
+			error => {
+				cleanup();
+				reject(error);
+			},
+		]);
 		send('slime2:request', {
 			request_id: requestId,
 			request_type: type,

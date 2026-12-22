@@ -1,16 +1,24 @@
 use notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{DebouncedEvent, Debouncer, RecommendedCache};
-use std::{ffi::OsStr, path::PathBuf, time::Duration};
+use std::{
+	collections::HashSet,
+	ffi::OsStr,
+	fs,
+	path::PathBuf,
+	time::Duration,
+};
 use tauri::{Emitter, EventTarget};
-use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
+use tokio::sync::mpsc::{Receiver, channel};
 
 use crate::get_app_handle;
 
+const WATCH_CHANNEL_CAPACITY: usize = 64;
+
 fn async_watcher() -> notify::Result<(
 	Debouncer<RecommendedWatcher, RecommendedCache>,
-	UnboundedReceiver<Result<Vec<DebouncedEvent>, Vec<notify::Error>>>,
+	Receiver<Result<Vec<DebouncedEvent>, Vec<notify::Error>>>,
 )> {
-	let (ub_sender, ub_receiver) = unbounded_channel();
+	let (sender, receiver) = channel(WATCH_CHANNEL_CAPACITY);
 
 	// Automatically select the best implementation for your platform.
 	// You can also access each implementation directly e.g. INotifyWatcher.
@@ -18,26 +26,31 @@ fn async_watcher() -> notify::Result<(
 		Duration::from_secs(2),
 		None,
 		move |result| {
-			futures::executor::block_on(async {
-				ub_sender.send(result).unwrap();
-			})
+			let _ = sender.try_send(result);
 		},
 	)?;
 
-	Ok((debounced_watcher, ub_receiver))
+	Ok((debounced_watcher, receiver))
 }
 
 pub async fn async_watch(watch_path: PathBuf) -> notify::Result<()> {
-	let (mut watcher, mut ub_receiver) = async_watcher()?;
+	let create_path = watch_path.clone();
+	let _ = tauri::async_runtime::spawn_blocking(move || {
+		fs::create_dir_all(&create_path)
+	})
+	.await;
+
+	let (mut watcher, mut receiver) = async_watcher()?;
 	let app_handle = get_app_handle();
 
 	// Add a path to be watched. All files and directories at that path and
 	// below will be monitored for changes.
 	watcher.watch(watch_path.clone(), RecursiveMode::Recursive)?;
 
-	while let Some(result) = ub_receiver.recv().await {
+	while let Some(result) = receiver.recv().await {
 		match result {
 			Ok(events) => {
+				let mut emitted: HashSet<String> = HashSet::new();
 				for event in events.iter() {
 					if event.kind.is_access() || event.kind.is_other() {
 						// ignore these events
@@ -45,7 +58,11 @@ pub async fn async_watch(watch_path: PathBuf) -> notify::Result<()> {
 					}
 
 					for event_path in event.paths.iter() {
-						if !event_path.is_file() {
+						let is_file = tokio::fs::metadata(event_path)
+							.await
+							.map(|meta| meta.is_file())
+							.unwrap_or(false);
+						if !is_file {
 							continue;
 						}
 
@@ -73,6 +90,10 @@ pub async fn async_watch(watch_path: PathBuf) -> notify::Result<()> {
 						};
 						if inner_folder != OsStr::new("core") {
 							continue;
+						}
+
+						if !emitted.insert(tile_id.to_string()) {
+							break;
 						}
 
 						log::debug!(
