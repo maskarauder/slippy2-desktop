@@ -25,6 +25,14 @@ export default function AccountsProvider({ children }: Props.WithChildren) {
 	const [accounts, dispatch] = useReducer(accountsReducer, {});
 	const appliedSlots = useRef<WidgetAccountSlots>({});
 	const refreshedProfiles = useRef(new Set<string>());
+	const mountedRef = useRef(true);
+
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+		};
+	}, []);
 
 	function setAccounts(accounts: Accounts) {
 		dispatch({ type: 'set', accounts });
@@ -61,7 +69,6 @@ export default function AccountsProvider({ children }: Props.WithChildren) {
 	}, []);
 
 	useEffect(() => {
-		const controller = new AbortController();
 		const activeIds = new Set(Object.keys(accounts));
 		for (const id of refreshedProfiles.current) {
 			if (!activeIds.has(id) || accounts[id]?.reauthorize) {
@@ -87,7 +94,7 @@ export default function AccountsProvider({ children }: Props.WithChildren) {
 							account.id,
 							account.serviceId,
 						);
-						if (controller.signal.aborted) return;
+						if (!mountedRef.current) return;
 						const user = response.data.data[0];
 						if (!user) return;
 
@@ -108,7 +115,7 @@ export default function AccountsProvider({ children }: Props.WithChildren) {
 						const response = await youtubeApi.getMyChannel(
 							account.id,
 						);
-						if (controller.signal.aborted) return;
+						if (!mountedRef.current) return;
 						const channel = response.data.items?.[0];
 						if (!channel) return;
 
@@ -135,7 +142,7 @@ export default function AccountsProvider({ children }: Props.WithChildren) {
 						}
 					}
 				} catch (error) {
-					if (controller.signal.aborted) return;
+					if (!mountedRef.current) return;
 					console.error(
 						`Unable to update ${account.service} account:`,
 						account.service === 'youtube'
@@ -168,10 +175,6 @@ export default function AccountsProvider({ children }: Props.WithChildren) {
 				}
 			}),
 		);
-
-		return () => {
-			controller.abort();
-		};
 	}, [accounts]);
 
 	return (
