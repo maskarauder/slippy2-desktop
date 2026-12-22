@@ -1,5 +1,6 @@
 import type { Account } from '@/helpers/json/accounts';
 import MusicNotesSvg from '@@/svg/MusicNoteSvg';
+import VideoCameraSvg from '@@/svg/VideoCameraSvg';
 import YoutubeSvg from '@@/svg/YoutubeSvg';
 import TwitchSvg from '../svg/TwitchSvg';
 import Tag from './Tag';
@@ -38,6 +39,15 @@ export default function AccountServiceTag({
 					label='TikTok LIVE'
 					icon={<MusicNotesSvg className='h-4' />}
 					className='border-cyan-400 bg-zinc-950 text-white'
+					mini={mini}
+				/>
+			);
+		case 'altstream':
+			return (
+				<Tag
+					label='AltStream'
+					icon={<VideoCameraSvg className='h-4' />}
+					className='border-pink-700 bg-pink-600 text-white'
 					mini={mini}
 				/>
 			);

@@ -1,16 +1,17 @@
 const SECRET_KEY =
-	/^(?:authorization|proxyauthorization|cookie|setcookie|accesstoken|refreshtoken|clientsecret|apikey|xapikey|token|password|secret|codeverifier|devicecode|usercode)$/i;
+	/^(?:authorization|proxyauthorization|cookie|setcookie|accesstoken|refreshtoken|clientsecret|apikey|xapikey|bottoken|xbottoken|streamkey|xstreamkey|dockticket|xdockticket|token|password|secret|codeverifier|devicecode|usercode)$/i;
 const MAX_TEXT = 2048;
 
 function cleanText(text: string): string {
 	return text
 		.replace(/\b(Bearer|OAuth|Basic)\s+[^\s"',;]+/gi, '$1 [REDACTED]')
+		.replace(/\bas_(?:bot|at|code)_[A-Za-z0-9._-]+/gi, '[REDACTED]')
 		.replace(
-			/((?:[?&#]|\b)(?:access_token|refresh_token|client_secret|(?:x[-_]?)?api[-_]?key|token|code|code_verifier|device_code)=)[^\s&#"']+/gi,
+			/((?:[?&#]|\b)(?:access_token|refresh_token|client_secret|(?:x[-_]?)?api[-_]?key|(?:x[-_]?)?bot[-_]?token|(?:x[-_]?)?stream[-_]?key|(?:x[-_]?)?dock[-_]?ticket|ticket|key|token|code|code_verifier|device_code)=)[^\s&#"']+/gi,
 			'$1[REDACTED]',
 		)
 		.replace(
-			/(["']?(?:access_?token|refresh_?token|client_?secret|(?:x[-_]?)?api[-_]?key|password|secret|authorization|cookie|device_?code|code_?verifier)["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}]+)/gi,
+			/(["']?(?:access_?token|refresh_?token|client_?secret|(?:x[-_]?)?api[-_]?key|(?:x[-_]?)?bot[-_]?token|(?:x[-_]?)?stream[-_]?key|(?:x[-_]?)?dock[-_]?ticket|password|secret|authorization|cookie|device_?code|code_?verifier)["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}]+)/gi,
 			'$1[REDACTED]',
 		)
 		.slice(0, MAX_TEXT);

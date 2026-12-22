@@ -169,3 +169,28 @@ Slippy2 Desktop stores the Euler Stream key in the operating system credential s
 connects from the Tauri backend, and automatically retries while the broadcaster
 is offline. TikTok chat sending and 7TV/BTTV/FFZ emotes are not supported for
 TikTok; native TikTok chat emotes are rendered when the gateway includes them.
+
+## AltStream live chat setup
+
+AltStream provides an official public V2 Server-Sent Events (SSE) chat stream
+and V1 channel/emote REST endpoints (documented at
+[altstream.online/documentation](https://altstream.online/documentation)).
+
+1. In Slippy2 Desktop, add a **Read Account**, choose **AltStream**, and enter
+   the AltStream channel username.
+2. Public channels connect without a token. For 18+/mature or login-gated
+   channels, or to receive `follow` events, paste a channel bot token
+   (`as_bot_...`). No AltStream password or session cookie is used, and the
+   optional bot token is stored in the operating system credential store.
+3. Install or update the Slime2 Chat Box to version 1.8.0 or newer, then select
+   the AltStream read account in its AltStream account slot (or make that
+   account the default).
+
+Slippy2 Desktop reads chat from `/api/v2/chat/stream` in the Tauri backend
+using a single shared connection per account, handles AltStream's 15-second
+`: ping` keepalives without closing quiet chat, reconnects with bounded backoff
+and `Retry-After` support, and loads channel emotes from
+`/api/v1/channels/{username}/emotes`. AltStream chat sending and 7TV/BTTV/FFZ
+emotes are not supported for AltStream; native channel emotes, stickers,
+pronouns, colors, channel supporter badges, and live message delete/clear
+events are supported.

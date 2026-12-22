@@ -294,7 +294,7 @@ fn metadata(core: &Path) -> io::Result<(Value, Value)> {
 	if let Some(accounts) = meta.get("accounts") {
 		for account in accounts.as_array().ok_or_else(|| invalid("Invalid widget account slots."))? {
 			if !["read", "bot", "mod"].contains(&account["type"].as_str().unwrap_or(""))
-			|| !["twitch", "youtube", "tiktok"].contains(&account["service"].as_str().unwrap_or("")) {
+			|| !["twitch", "youtube", "tiktok", "altstream"].contains(&account["service"].as_str().unwrap_or("")) {
 				return Err(invalid("Invalid widget account slot."));
 			}
 		}

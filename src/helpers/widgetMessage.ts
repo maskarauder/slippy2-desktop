@@ -98,6 +98,32 @@ export async function sendTikTokEvent(
 	);
 }
 
+export async function sendAltStreamEvent(
+	accountId: string,
+	widgetId: string,
+	eventId: string,
+	eventType: string,
+	eventTimestamp: string,
+	data: unknown,
+	mock: boolean = false,
+	dispatchToBot: boolean = true,
+) {
+	return sendWidgetMessage(
+		widgetId,
+		'altstream-event',
+		{
+			id: eventId,
+			type: eventType,
+			version: '1',
+			account_id: accountId,
+			timestamp: eventTimestamp,
+			mock,
+			data,
+		},
+		{ dispatchToBot },
+	);
+}
+
 export async function sendMockTwitchEvent(
 	widgetId: string,
 	eventType: Twitch.EventSub.Type,

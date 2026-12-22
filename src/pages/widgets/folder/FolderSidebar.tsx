@@ -179,6 +179,9 @@ function WidgetTags({ widgetId }: WidgetTagsProps) {
 			{services.includes('tiktok') && (
 				<AccountServiceTag service='tiktok' mini={mini} />
 			)}
+			{services.includes('altstream') && (
+				<AccountServiceTag service='altstream' mini={mini} />
+			)}
 			{widgetMeta.type.includes('bot') && (
 				<WidgetTypeTag type='bot' mini={mini} />
 			)}

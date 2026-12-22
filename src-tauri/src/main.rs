@@ -12,6 +12,8 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_log::{Target, TargetKind};
 use time::macros::format_description;
 
+mod altstream;
+mod altstream_api;
 mod backup;
 mod commands;
 mod file;
@@ -183,6 +185,7 @@ async fn main() {
 		.manage(connections.clone())
 		.manage(server::access::WidgetAccess::default())
 		.manage(tiktok::TikTokConnections::default())
+		.manage(altstream::AltStreamConnections::default())
 		.manage(slime2_youtube_stream::YouTubeStreams::default())
 		.manage(AppState::default())
 		.manage(commands::backup::RestoreState::default())
@@ -261,6 +264,10 @@ async fn main() {
 			commands::tiktok::start_tiktok_live,
 			commands::tiktok::stop_tiktok_live,
 			commands::tiktok::lookup_tiktok_user_id,
+			commands::altstream::start_altstream_chat,
+			commands::altstream::stop_altstream_chat,
+			commands::altstream::verify_altstream_channel,
+			commands::altstream::lookup_altstream_user_id,
 			commands::copy_widget,
 			commands::delete_widget,
 			commands::install_custom_widget,

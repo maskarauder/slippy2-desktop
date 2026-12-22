@@ -271,7 +271,7 @@ test('Twitch GIF simulation sends native GIF fragments to overlays without bot r
 		assert.equal(args.at(-2), true);
 		assert.equal(args.at(-1), false);
 	}
-	for (const platform of ['youtube', 'tiktok'])
+	for (const platform of ['youtube', 'tiktok', 'altstream'])
 		assert.throws(
 			() => api.makeSimulation(platform, 'gif', 'Viewer', 'Hi'),
 			/only available for Twitch/,

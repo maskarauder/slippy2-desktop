@@ -1,0 +1,221 @@
+{
+	"emotes": {
+		"data": {
+			"channel": "fixture_channel",
+			"emotes": [
+				{
+					"id": 101,
+					"name": "FixtureWave",
+					"url": "/api/media/stickers/fixture_wave.gif",
+					"displayOrder": 1
+				},
+				{
+					"id": 102,
+					"name": "FixtureHeart",
+					"url": "https://cdn.example.invalid/emotes/heart.webp",
+					"displayOrder": 2
+				},
+				{
+					"id": 103,
+					"name": "UnsafeEmote",
+					"url": "javascript:alert(1)",
+					"displayOrder": 3
+				}
+			]
+		}
+	},
+	"events": [
+		{
+			"id": "10492819",
+			"type": "message",
+			"source": "local",
+			"sourceChannel": "fixture_channel",
+			"sentAt": 1767225600000,
+			"isFirstMessage": true,
+			"author": {
+				"id": "360143a9-2db5-433b-a196-89eb0288a3ca",
+				"displayName": "Fixture Viewer",
+				"channelName": "fixture_viewer",
+				"pronouns": "They/Them",
+				"image": "/api/media/avatars/fixture_viewer.webp",
+				"color": "#38bdf8",
+				"channelSupporterTier": 2,
+				"userChannelBadgeImage": "/api/media/badges/tier2.webp",
+				"roles": {
+					"broadcaster": false,
+					"moderator": false,
+					"channelSubscriber": true,
+					"altstreamSubscriber": false,
+					"follower": true,
+					"isBot": false
+				},
+				"badges": ["channelSubscriber"]
+			},
+			"message": {
+				"id": "10492819",
+				"text": "Hi :FixtureWave: chat!"
+			}
+		},
+		{
+			"id": "10492820",
+			"type": "message",
+			"source": "local",
+			"sourceChannel": "fixture_channel",
+			"sentAt": 1767225605000,
+			"isFirstMessage": false,
+			"author": {
+				"id": "147997363779141632",
+				"displayName": "StickerFan",
+				"channelName": "stickerfan",
+				"pronouns": "He/Him",
+				"image": "https://cdn.example.invalid/avatars/stickerfan.png",
+				"color": "#10b981",
+				"channelSupporterTier": null,
+				"userChannelBadgeImage": null,
+				"roles": {
+					"broadcaster": false,
+					"moderator": false,
+					"channelSubscriber": false,
+					"altstreamSubscriber": true,
+					"follower": true,
+					"isBot": false
+				},
+				"badges": ["altstreamSubscriber"]
+			},
+			"message": {
+				"id": "10492820",
+				"text": "",
+				"sticker": {
+					"url": "/api/media/stickers/fixture_sit.webp",
+					"name": "FixtureSit"
+				}
+			}
+		},
+		{
+			"id": "10492825",
+			"type": "reply",
+			"source": "local",
+			"sourceChannel": "fixture_channel",
+			"sentAt": 1767225610000,
+			"isFirstMessage": false,
+			"author": {
+				"id": "da01acde-1d61-4651-843c-6e1695e7d1cc",
+				"displayName": "FixtureHost",
+				"channelName": "fixture_channel",
+				"pronouns": "She/Her",
+				"image": "/api/media/avatars/fixture_host.jpg",
+				"color": "#ec4899",
+				"channelSupporterTier": null,
+				"userChannelBadgeImage": null,
+				"roles": {
+					"broadcaster": true,
+					"moderator": false,
+					"channelSubscriber": false,
+					"altstreamSubscriber": true,
+					"follower": false,
+					"isBot": false
+				},
+				"badges": ["broadcaster", "altstreamSubscriber"]
+			},
+			"message": {
+				"id": "10492825",
+				"text": "Welcome in!"
+			},
+			"reply": {
+				"messageId": "10492819",
+				"messageAuthorDisplayName": "Fixture Viewer",
+				"messageAuthorChannelName": "fixture_viewer"
+			}
+		},
+		{
+			"id": "10492830",
+			"type": "highlight",
+			"source": "local",
+			"sourceChannel": "fixture_channel",
+			"sentAt": 1767225615000,
+			"author": {
+				"id": "360143a9-2db5-433b-a196-89eb0288a3ca",
+				"displayName": "Fixture Viewer",
+				"channelName": "fixture_viewer",
+				"color": "#38bdf8",
+				"roles": {
+					"broadcaster": false,
+					"moderator": false,
+					"channelSubscriber": true,
+					"altstreamSubscriber": false,
+					"follower": true,
+					"isBot": false
+				},
+				"badges": ["channelSubscriber"]
+			},
+			"message": {
+				"id": "10492830",
+				"text": "Highlighted hello!"
+			},
+			"reward": {
+				"id": "55",
+				"rewardId": "8",
+				"rewardName": "Highlight Message",
+				"cost": 100,
+				"pointsName": "Points"
+			}
+		},
+		{
+			"id": "10492819",
+			"type": "delete",
+			"sourceChannel": "fixture_channel",
+			"sentAt": 1767225620000,
+			"targetId": "10492819"
+		},
+		{
+			"id": "clear-1",
+			"type": "clear",
+			"sourceChannel": "fixture_channel",
+			"sentAt": 1767225625000
+		},
+		{
+			"id": "follow-1",
+			"type": "follow",
+			"sourceChannel": "fixture_channel",
+			"sentAt": 1767225630000,
+			"followedBy": {
+				"id": "147997363779141632",
+				"displayName": "StickerFan",
+				"channelName": "stickerfan",
+				"roles": {
+					"broadcaster": false,
+					"moderator": false,
+					"channelSubscriber": false,
+					"altstreamSubscriber": false,
+					"follower": true,
+					"isBot": false
+				},
+				"badges": []
+			}
+		},
+		{
+			"id": "tip-1",
+			"type": "tip",
+			"source": "kofi",
+			"sourceChannel": "fixture_channel",
+			"sentAt": 1767225635000,
+			"kofi": {
+				"from": "KindViewer",
+				"amount": "5.00",
+				"currencyCode": "USD",
+				"message": "Keep it up!"
+			}
+		},
+		{
+			"id": "bad-1",
+			"type": "message",
+			"message": {
+				"text": "missing author"
+			}
+		},
+		{
+			"id": "unknown-1",
+			"type": "unrecognized_future_event"
+		}
+	]
+}

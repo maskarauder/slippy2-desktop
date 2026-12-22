@@ -1,11 +1,12 @@
 import { getYouTubeGlobalEmotes } from './services/emotes/YouTube';
 import {
+	sendAltStreamEvent,
 	sendTikTokEvent,
 	sendYouTubeEvent,
 	sendTwitchEvent,
 } from './widgetMessage';
 import { abortableDelay } from './services/youtube/youtubeChatReader';
-export type SimulationPlatform = 'twitch' | 'youtube' | 'tiktok';
+export type SimulationPlatform = 'twitch' | 'youtube' | 'tiktok' | 'altstream';
 export type SimulationKind =
 	| 'chat'
 	| 'emote'
@@ -14,7 +15,11 @@ export type SimulationKind =
 	| 'superSticker'
 	| 'membership'
 	| 'membershipGift'
-	| 'gift';
+	| 'gift'
+	| 'highlight'
+	| 'sticker'
+	| 'redemption'
+	| 'tip';
 
 // Existing project sample, pinned to a commit; this is a synthetic GIF event,
 // not a Twitch asset lookup. Live GIF URLs must always be forwarded unchanged.
@@ -39,7 +44,7 @@ export function makeSimulation(
 			throw new Error(
 				'GIF message simulation is only available for Twitch.',
 			);
-		const types = {
+		const types: Record<string, string> = {
 			chat: 'textMessageEvent',
 			emote: 'textMessageEvent',
 			superChat: 'superChatEvent',
@@ -48,11 +53,12 @@ export function makeSimulation(
 			membershipGift: 'membershipGiftingEvent',
 			gift: 'giftEvent',
 		};
+		const resolvedType = types[kind] ?? 'textMessageEvent';
 		const snippet: Record<string, unknown> = {
 			liveChatId: 'simulation-youtube',
 			publishedAt: timestamp,
 			hasDisplayContent: true,
-			type: types[kind],
+			type: resolvedType,
 		};
 		if (kind === 'chat' || kind === 'emote') {
 			snippet.displayMessage =
@@ -93,7 +99,7 @@ export function makeSimulation(
 			};
 		return {
 			id,
-			type: types[kind],
+			type: resolvedType,
 			timestamp,
 			data: {
 				id,
@@ -128,6 +134,158 @@ export function makeSimulation(
 	}
 	if (kind === 'gif' && platform !== 'twitch')
 		throw new Error('GIF message simulation is only available for Twitch.');
+	if (platform === 'altstream') {
+		const login =
+			viewer
+				.toLowerCase()
+				.replace(/[^a-z0-9_-]/g, '_')
+				.replace(/^_+|_+$/g, '')
+				.slice(0, 32) || 'sample_viewer';
+		const baseAuthor = {
+			chatter_user_id: '00000000-0000-4000-8000-000000000001',
+			chatter_user_login: login,
+			chatter_user_name: viewer,
+			color: '#ec4899',
+			pronouns: 'They/Them',
+			avatar_url: null,
+			badges: [],
+			altstream_badges: ['follower'],
+			roles: {
+				broadcaster: false,
+				moderator: false,
+				channelSubscriber: false,
+				altstreamSubscriber: false,
+				follower: true,
+				isBot: false,
+			},
+			channel_supporter_tier: null,
+			user_channel_badge_image: null,
+			is_first_message: false,
+			source: kind === 'tip' ? 'kofi' : 'local',
+			source_channel: 'simulation',
+		};
+		if (kind === 'redemption') {
+			return {
+				id,
+				type: 'redemption',
+				timestamp,
+				data: {
+					...baseAuthor,
+					redemption: {
+						id: 'sim-redemption-1',
+						reward_id: 'sim-reward-1',
+						reward_name: 'Hydrate',
+						cost: 250,
+						points_name: 'Points',
+						user_input: content,
+						from: {
+							id: baseAuthor.chatter_user_id,
+							username: login,
+							display_name: viewer,
+							color: baseAuthor.color,
+							pronouns: baseAuthor.pronouns,
+							avatar_url: null,
+							channel_supporter_tier: null,
+							user_channel_badge_image: null,
+							roles: baseAuthor.roles,
+							badges: baseAuthor.altstream_badges,
+						},
+					},
+				},
+			};
+		}
+		if (kind === 'tip') {
+			return {
+				id,
+				type: 'tip',
+				timestamp,
+				data: {
+					...baseAuthor,
+					kofi: {
+						from: viewer,
+						amount: '5.00',
+						currency_code: 'USD',
+						message: content,
+						tier_name: null,
+						is_first_subscription_payment: null,
+						items: null,
+					},
+				},
+			};
+		}
+		const altFragments =
+			kind === 'sticker'
+				? [
+						{
+							type: 'emote',
+							text: ':sampleSticker:',
+							emote: {
+								id: 'sampleSticker',
+								name: 'sampleSticker',
+								url: emote.srcAnimated,
+							},
+						},
+					]
+				: [
+						{
+							type: 'text',
+							text: kind === 'emote' ? `${content} ` : content,
+						},
+						...(kind === 'emote'
+							? [
+									{
+										type: 'emote',
+										text: ':sampleEmote:',
+										emote: {
+											id: 'sampleEmote',
+											name: 'sampleEmote',
+											url: emote.srcAnimated,
+										},
+									},
+								]
+							: []),
+					];
+		return {
+			id,
+			type: kind === 'highlight' ? 'highlight' : 'message',
+			timestamp,
+			data: {
+				...baseAuthor,
+				message_id: id,
+				message_type: kind === 'highlight' ? 'highlight' : 'chat',
+				message: {
+					text:
+						kind === 'sticker'
+							? ':sampleSticker:'
+							: kind === 'emote'
+								? `${content} :sampleEmote:`
+								: content,
+					fragments: altFragments,
+				},
+				...(kind === 'sticker'
+					? {
+							sticker: {
+								name: 'sampleSticker',
+								url: emote.srcAnimated,
+							},
+						}
+					: {}),
+				...(kind === 'highlight'
+					? {
+							redemption: {
+								id: 'sim-highlight-1',
+								reward_id: 'sim-highlight-reward',
+								reward_name: 'Highlight Message',
+								cost: 100,
+								points_name: 'Points',
+								user_input: content,
+								from: null,
+							},
+						}
+					: {}),
+			},
+		};
+	}
 	const fragments = [
 		{ type: 'text', text: kind === 'gif' ? `${content} ` : content },
 		...(kind === 'gif'
@@ -236,6 +394,17 @@ export async function simulateBurst(options: {
 				);
 			else if (options.platform === 'youtube')
 				await sendYouTubeEvent(
+					'simulation',
+					id,
+					event.id,
+					event.type,
+					event.timestamp,
+					event.data,
+					true,
+					false,
+				);
+			else if (options.platform === 'altstream')
+				await sendAltStreamEvent(
 					'simulation',
 					id,
 					event.id,

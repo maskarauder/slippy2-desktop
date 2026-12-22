@@ -6,6 +6,7 @@ import {
 import { loadWidgetMeta } from '@/helpers/json/widgetMeta';
 import useAccounts from '@/contexts/accounts/useAccounts';
 import { useBotsLogDispatch } from '@/contexts/bot_logs/useBotLogsDispatch';
+import altstreamEmoteApi from '@/helpers/services/emotes/altstream';
 import bttvApi from '@/helpers/services/emotes/betterTTV';
 import ffzApi from '@/helpers/services/emotes/frankerFaceZ';
 import sevenTvApi from '@/helpers/services/emotes/sevenTV';
@@ -226,6 +227,18 @@ export default function useWidgetRequest() {
 							type: 'read',
 						});
 						respond(getYouTubeGlobalEmotes());
+						break;
+					}
+					case 'get-altstream-emotes': {
+						const { account_id } = request.payload;
+						const account = getValidAccount(account_id, {
+							service: 'altstream',
+							type: 'read',
+						});
+						const emotes = await altstreamEmoteApi.getChannelEmotes(
+							account.username,
+						);
+						respond(emotes);
 						break;
 					}
 					case 'get-pronouns': {
@@ -495,7 +508,7 @@ const ResolvePlatformUserRequestZ = z.object({
 	request_type: z.literal('resolve-platform-user'),
 	payload: z.object({
 		account_id: z.string(),
-		platform: z.literal(['twitch', 'youtube', 'tiktok']),
+		platform: z.literal(['twitch', 'youtube', 'tiktok', 'altstream']),
 		username: z.string().check(z.minLength(1), z.maxLength(200)),
 	}),
 });
@@ -544,6 +557,13 @@ const SevenTvRequestZ = z.object({
 
 const YouTubeGlobalEmotesRequestZ = z.object({
 	request_type: z.literal('get-youtube-global-emotes'),
+	payload: z.object({
+		account_id: z.string(),
+	}),
+});
+
+const AltStreamEmotesRequestZ = z.object({
+	request_type: z.literal('get-altstream-emotes'),
 	payload: z.object({
 		account_id: z.string(),
 	}),
@@ -627,6 +647,7 @@ const WidgetRequestZ = z.intersection(
 		SetSharedWidgetStorageRequestZ,
 		DeleteSharedWidgetStorageRequestZ,
 		YouTubeGlobalEmotesRequestZ,
+		AltStreamEmotesRequestZ,
 		PronounsRequestZ,
 		SystemProxiedMessageRequestZ,
 		FollowDateRequestZ,

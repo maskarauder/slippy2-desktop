@@ -396,3 +396,17 @@ fn recovery_rejects_paths_outside_the_recorded_transaction() {
 	assert!(recover(&f.paths).is_err());
 	assert!(f.paths.config.join("accounts.json").is_file());
 }
+#[test]
+fn widget_updates_accept_altstream_account_slots() {
+	let f = Fixture::new();
+	let mut entries = package("2");
+	replace_meta(&mut entries, |meta| {
+		meta["accounts"] = json!([
+			{"service": "twitch", "type": "read"},
+			{"service": "youtube", "type": "read"},
+			{"service": "altstream", "type": "read"}
+		]);
+	});
+	let prepared = prepare(&f.paths, &f.zip_entries(entries), &["widget_left".into()], TOKEN).unwrap();
+	discard(prepared).unwrap();
+}

@@ -31,6 +31,7 @@ enum AccountService {
 	Twitch,
 	Youtube,
 	Tiktok,
+	Altstream,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]

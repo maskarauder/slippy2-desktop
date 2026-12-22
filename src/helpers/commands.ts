@@ -55,6 +55,47 @@ export async function lookupTikTokUserId(
 	return invoke('lookup_tiktok_user_id', { accountId, username });
 }
 
+export type VerifiedAltStreamChannel = {
+	serviceId: string;
+	username: string;
+	displayName: string;
+	image: string | null;
+	isAdult: boolean;
+	authenticated: boolean;
+};
+
+export async function startAltStreamChat(
+	accountId: string,
+	channel: string,
+	sessionId: string,
+): Promise<void> {
+	return invoke('start_altstream_chat', { accountId, channel, sessionId });
+}
+
+export async function stopAltStreamChat(
+	accountId: string,
+	sessionId: string,
+): Promise<void> {
+	return invoke('stop_altstream_chat', { accountId, sessionId });
+}
+
+export async function verifyAltStreamChannel(
+	username: string,
+	botToken?: string,
+): Promise<VerifiedAltStreamChannel> {
+	return invoke('verify_altstream_channel', {
+		username,
+		botToken: botToken?.trim() || null,
+	});
+}
+
+export async function lookupAltStreamUserId(
+	accountId: string,
+	username: string,
+): Promise<string> {
+	return invoke('lookup_altstream_user_id', { accountId, username });
+}
+
 export async function installCustomWidget(zipPath: string): Promise<string> {
 	return invoke('install_custom_widget', { zipPath });
 }

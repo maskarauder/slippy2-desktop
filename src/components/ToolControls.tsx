@@ -28,4 +28,5 @@ export const platformNames = {
 	twitch: 'Twitch',
 	youtube: 'YouTube',
 	tiktok: 'TikTok',
+	altstream: 'AltStream',
 };

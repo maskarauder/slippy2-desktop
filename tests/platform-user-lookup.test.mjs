@@ -22,12 +22,13 @@ const compiled = ts.transpileModule(
 	},
 ).outputText;
 const youtubeId = 'UCabcdefghijkl0123456789';
+const altstreamUuid = '360143a9-2db5-433b-a196-89eb0288a3ca';
 
 function harness(options = {}) {
 	const calls = [];
 	let now = 1_000_000;
 	const accounts = Object.fromEntries(
-		['twitch', 'youtube', 'tiktok'].map(service => [
+		['twitch', 'youtube', 'tiktok', 'altstream'].map(service => [
 			service,
 			{
 				id: service,
@@ -39,7 +40,7 @@ function harness(options = {}) {
 			},
 		]),
 	);
-	const slots = ['twitch', 'youtube', 'tiktok'].map(service => ({
+	const slots = ['twitch', 'youtube', 'tiktok', 'altstream'].map(service => ({
 		service,
 		type: 'read',
 	}));
@@ -60,6 +61,7 @@ function harness(options = {}) {
 					],
 				},
 			};
+		if (platform === 'altstream') return altstreamUuid;
 		return '7312345678901234567';
 	};
 	vm.runInNewContext(compiled, {
@@ -77,6 +79,8 @@ function harness(options = {}) {
 				'../accountRouting': routing,
 				'../commands': {
 					lookupTikTokUserId: (...args) => record('tiktok', ...args),
+					lookupAltStreamUserId: (...args) =>
+						record('altstream', ...args),
 				},
 				'../json/widgetMeta': {
 					loadWidgetMeta: async () => ({ accounts: slots }),
@@ -118,6 +122,7 @@ test('resolves exact logins/handles on all platforms and preserves 64-bit IDs as
 		['twitch', '123'],
 		['youtube', youtubeId],
 		['tiktok', '7312345678901234567'],
+		['altstream', altstreamUuid],
 	]) {
 		const result = await h.resolve(platform, '@Maskarauder');
 		assert.equal(result.id, id);
@@ -134,6 +139,7 @@ test('resolves exact logins/handles on all platforms and preserves 64-bit IDs as
 			['twitch', 'twitch', 'maskarauder'],
 			['youtube', 'youtube', 'maskarauder'],
 			['tiktok', 'tiktok', 'maskarauder'],
+			['altstream', 'altstream', 'maskarauder'],
 		],
 	);
 });
@@ -181,6 +187,8 @@ test('rejects accounts not in widget slots and malformed names before spending A
 		['youtube', 'Some Display Name'],
 		['tiktok', '../name'],
 		['tiktok', '@@name'],
+		['altstream', 'https://altstream.online/user'],
+		['altstream', '../admin'],
 	]) {
 		await assert.rejects(h.resolve(platform, input), /username or @handle/);
 	}
@@ -225,6 +233,8 @@ test('never accepts a mismatched, missing, ambiguous or numeric-in-JSON result a
 		['youtube', { data: { items: [{ id: 'name', snippet: {} }] } }],
 		['tiktok', 7312345678901234567],
 		['tiktok', 'nickname'],
+		['altstream', 'bad id with spaces'],
+		['altstream', ''],
 	]) {
 		const h = harness({ lookup: async () => result });
 		await assert.rejects(h.resolve(platform, 'name'), /No unique/);

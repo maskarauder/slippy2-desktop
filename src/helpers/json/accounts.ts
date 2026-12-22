@@ -98,7 +98,7 @@ async function accountsPath() {
 const Account = z.object({
 	id: z.string(),
 	serviceId: z.string(),
-	service: z.literal(['twitch', 'youtube', 'tiktok']),
+	service: z.literal(['twitch', 'youtube', 'tiktok', 'altstream']),
 	username: z.string(),
 	displayName: z.string(),
 	image: z.string(),

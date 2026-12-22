@@ -1,6 +1,7 @@
 // Tauri commands retain their frontend invoke names when moved to submodules.
 // Websocket commands found under server/websocket/ws_commands.rs
 
+pub mod altstream;
 pub mod backup;
 pub mod credentials;
 pub mod diagnostics;

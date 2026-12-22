@@ -42,6 +42,13 @@ export default function PlatformSimulator() {
 			['membershipGift', 'Gift memberships'],
 		);
 	if (platform === 'tiktok') kinds.push(['gift', 'Gift']);
+	if (platform === 'altstream')
+		kinds.push(
+			['sticker', 'Sticker'],
+			['highlight', 'Highlighted message'],
+			['redemption', 'Channel point redemption'],
+			['tip', 'Tip'],
+		);
 	async function send() {
 		if (controller.current) return;
 		const widgetIds = targets
@@ -105,6 +112,7 @@ export default function PlatformSimulator() {
 						<option value='twitch'>Twitch</option>
 						<option value='youtube'>YouTube</option>
 						<option value='tiktok'>TikTok</option>
+						<option value='altstream'>AltStream</option>
 					</select>
 				</label>
 				<label>

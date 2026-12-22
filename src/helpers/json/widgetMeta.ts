@@ -60,7 +60,7 @@ export const WidgetMetaSchema = z.object({
 			z.object({
 				id: z.optional(z.string()),
 				type: z.literal(['read', 'bot', 'mod']),
-				service: z.literal(['twitch', 'youtube', 'tiktok']),
+				service: z.literal(['twitch', 'youtube', 'tiktok', 'altstream']),
 			}),
 		),
 		[],

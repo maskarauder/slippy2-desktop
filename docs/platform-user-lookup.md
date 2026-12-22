@@ -56,7 +56,7 @@ or grant moderation privileges. Only subsequent messages use a changed mapping.
 ```js
 const user = await slime2.request('resolve-platform-user', {
   account_id: assignedReadAccount.id,
-  platform: 'youtube', // twitch | youtube | tiktok
+  platform: 'youtube', // twitch | youtube | tiktok | altstream
   username: '@Maskarauder',
 })
 // { platform: 'youtube', id: 'UC...', username: 'maskarauder' }
@@ -82,7 +82,9 @@ before using even a cached result. Unknown or ambiguous results are rejected.
 - `src/helpers/services/twitch/twitchApi.ts`: exact login lookup.
 - `src/helpers/services/youtube/youtubeApi.ts`: `channels.list(forHandle=...)`.
 - `src/helpers/commands.ts`, `src-tauri/src/commands/tiktok.rs`,
-  `src-tauri/src/tiktok_lookup.rs`, `src-tauri/src/main.rs`: native Euler lookup.
+  `src-tauri/src/tiktok_lookup.rs`, `src-tauri/src/commands/altstream.rs`,
+  `src-tauri/src/altstream_api.rs`, `src-tauri/src/main.rs`: native Euler and
+  AltStream lookup.
 - `src/hooks/useWidgetRequest.ts`: generic widget request schema and handler.
 - `tests/platform-user-lookup.test.mjs`: resolver regression tests.
 - In the ZIP: `widget.js`, generated `script.js`, `config/settings.json`,
