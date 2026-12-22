@@ -26,6 +26,7 @@ const Widget = {
 		twitch: { id: '' },
 		youtube: { id: '' },
 		tiktok: { id: '' },
+		altstream: { id: '' },
 	},
 	values: new Map(),
 	messagesDeleted: new Set(),
@@ -41,6 +42,7 @@ const Twitch = {
 };
 
 const YouTube = createEmoteCatalog();
+const AltStream = createEmoteCatalog();
 
 function createEmoteCatalog() {
 	return {
@@ -48,6 +50,7 @@ function createEmoteCatalog() {
 		sevenTvRevision: -1,
 		emoteLayers: {
 			youtube: new Map(),
+			altstream: new Map(),
 			bttv: new Map(),
 			ffz: new Map(),
 			seventv: new Map(),
@@ -68,6 +71,7 @@ addEventListener('slime2:widget-accounts', widgetAccountsListener);
 addEventListener('slime2:twitch-event', twitchEventListener);
 addEventListener('slime2:youtube-event', youtubeEventListener);
 addEventListener('slime2:tiktok-event', tiktokEventListener);
+addEventListener('slime2:altstream-event', altstreamEventListener);
 addEventListener('slime2:emote-catalog-update', emoteCatalogUpdateListener);
 addEventListener('slime2:connected', widgetConnectedListener);
 addEventListener('slime2:disconnected', widgetDisconnectedListener);
@@ -85,6 +89,7 @@ function replaceEmoteLayer(catalog, provider, emotes, nameKey = 'name') {
 	// Only future messages use this lookup; displayed message DOM is unchanged.
 	catalog.thirdPartyEmotes = new Map([
 		...catalog.emoteLayers.youtube,
+		...catalog.emoteLayers.altstream,
 		...catalog.emoteLayers.bttv,
 		...catalog.emoteLayers.ffz,
 		...catalog.emoteLayers.seventv,
@@ -144,6 +149,7 @@ function widgetDisconnectedListener() {
 	// Old in-flight responses must not survive a local app connection reset.
 	invalidateEmoteCatalog(Twitch, false);
 	invalidateEmoteCatalog(YouTube, false);
+	invalidateEmoteCatalog(AltStream, false);
 }
 
 async function widgetConnectedListener() {
@@ -151,6 +157,7 @@ async function widgetConnectedListener() {
 	await Promise.all([
 		loadTwitchAccountAssets(Widget.readAccounts.twitch, true),
 		loadYouTubeAccountAssets(Widget.readAccounts.youtube, true),
+		loadAltStreamAccountAssets(Widget.readAccounts.altstream, true),
 	]);
 }
 
@@ -374,11 +381,15 @@ async function widgetAccountsListener(event) {
 	const tiktokAccount = accounts.find(
 		account => account?.service === 'tiktok',
 	);
+	const altstreamAccount = accounts.find(
+		account => account?.service === 'altstream',
+	);
 
 	await Promise.all([
 		loadTwitchAccountAssets(twitchAccount),
 		loadYouTubeAccountAssets(youtubeAccount),
 		loadTikTokAccount(tiktokAccount),
+		loadAltStreamAccountAssets(altstreamAccount),
 	]);
 }
 
@@ -386,6 +397,33 @@ async function loadTikTokAccount(newReadAccount) {
 	Widget.readAccounts.tiktok = newReadAccount?.id
 		? newReadAccount
 		: { id: '' };
+}
+
+async function loadAltStreamAccountAssets(newReadAccount, force = false) {
+	if (!newReadAccount?.id) {
+		Widget.readAccounts.altstream = { id: '' };
+		invalidateEmoteCatalog(AltStream);
+		return;
+	}
+
+	const sameAccount =
+		Widget.readAccounts.altstream.id === newReadAccount.id &&
+		Widget.readAccounts.altstream.serviceId === newReadAccount.serviceId;
+	if (!force && sameAccount) {
+		return;
+	}
+
+	Widget.readAccounts.altstream = newReadAccount;
+	invalidateEmoteCatalog(AltStream, !sameAccount);
+	const generation = AltStream.generation;
+	if (!Widget.connected) return;
+
+	const [altstreamEmotes] = (
+		await Promise.allSettled([getAltStreamEmotes(newReadAccount)])
+	).map(result => (result.status === 'fulfilled' ? result.value : null));
+	if (!Widget.connected || AltStream.generation !== generation) return;
+
+	replaceEmoteLayer(AltStream, 'altstream', altstreamEmotes);
 }
 
 async function loadTwitchAccountAssets(newReadAccount, force = false) {
@@ -613,6 +651,30 @@ function tiktokEventListener(event) {
 	return handleChatMessage(data, eventDate, 'tiktok');
 }
 
+function altstreamEventListener(event) {
+	const eventDate = new Date(event.detail.timestamp);
+	const { type, data } = event.detail;
+
+	if (type === 'delete') {
+		if (data?.message_id) {
+			return handleChatMessageDelete(data);
+		}
+		return;
+	}
+
+	if (type === 'clear') {
+		return handleChatClear(eventDate);
+	}
+
+	if (
+		!['message', 'reply', 'highlight'].includes(type) ||
+		(!data?.message?.text && !data?.message?.fragments?.length)
+	)
+		return;
+
+	return handleChatMessage(data, eventDate, 'altstream');
+}
+
 // Twitch Event Handlers
 // ***************************************************************************
 
@@ -693,7 +755,15 @@ async function handleChatMessage(data, eventDate, platform = 'twitch') {
 	const [pronouns, proxiedMessage] = await Promise.all([
 		platform === 'twitch'
 			? getPronouns('twitch', chatter_user_id, chatter_user_login)
-			: null,
+			: platform === 'altstream' &&
+				  typeof data.pronouns === 'string' &&
+				  data.pronouns.trim()
+				? data.pronouns
+						.trim()
+						.split('/')
+						.map(part => part.trim())
+						.filter(Boolean)
+				: null,
 		platform === 'twitch'
 			? getSystemProxiedMessage(
 					'twitch',
@@ -724,7 +794,7 @@ async function handleChatMessage(data, eventDate, platform = 'twitch') {
 	}
 
 	// build badges
-	const badgeClones = buildBadges(badges);
+	const badgeClones = buildBadges(badges, platform);
 	messageTemplateClone.querySelector('.badges').append(...badgeClones);
 
 	if (proxiedMessage) {
@@ -1078,7 +1148,20 @@ function buildUserLabel(
 	return userClone;
 }
 
-function buildBadges(badges) {
+function buildBadges(badges, platform = 'twitch') {
+	if (!Array.isArray(badges)) return [];
+	if (platform === 'altstream') {
+		const badgeClones = [];
+		for (const userBadge of badges) {
+			if (!isSafeHttpsImageUrl(userBadge?.image_url)) continue;
+			const badgeClone = cloneTemplate('badge-template');
+			badgeClone
+				.querySelector('.badge')
+				.setAttribute('src', userBadge.image_url);
+			badgeClones.push(badgeClone);
+		}
+		return badgeClones;
+	}
 	return badges.map(userBadge => {
 		const badgeVersion = Twitch.badges
 			.get(userBadge.set_id)
@@ -1094,6 +1177,18 @@ function buildBadges(badges) {
 
 		return badgeClone;
 	});
+}
+
+function isSafeHttpsImageUrl(source, maxLength = 2048) {
+	if (typeof source !== 'string' || !source || source.length > maxLength) {
+		return false;
+	}
+	try {
+		const url = new URL(source);
+		return url.protocol === 'https:' && !url.username && !url.password;
+	} catch {
+		return false;
+	}
 }
 
 /** @returns {DocumentFragment[]} */
@@ -1233,7 +1328,9 @@ function buildTextFragments(textFragment, platform = 'twitch') {
 			? YouTube.thirdPartyEmotes
 			: platform === 'twitch'
 				? Twitch.thirdPartyEmotes
-				: NO_THIRD_PARTY_EMOTES;
+				: platform === 'altstream'
+					? AltStream.thirdPartyEmotes
+					: NO_THIRD_PARTY_EMOTES;
 
 	const thirdPartyEmoteNames = Array.from(thirdPartyEmotes.keys());
 	if (thirdPartyEmoteNames.length === 0) {
@@ -1278,7 +1375,10 @@ function buildTextFragments(textFragment, platform = 'twitch') {
 				srcAnimated,
 				srcStatic,
 			});
-		} else if (thirdPartyEmote.type === 'youtube') {
+		} else if (
+			thirdPartyEmote.type === 'youtube' ||
+			thirdPartyEmote.type === 'altstream'
+		) {
 			const { srcAnimated, srcStatic } = thirdPartyEmote.data;
 			parsedFragments.push({
 				type: 'emote',
@@ -1333,6 +1433,17 @@ function buildEmoteFragment(emoteFragment, platform = 'twitch') {
 			srcStatic: emote.url,
 		});
 	}
+	if (platform === 'altstream') {
+		if (!isSafeHttpsImageUrl(emote?.url)) {
+			return buildParsedTextFragment({ type: 'text', text: text ?? '' });
+		}
+		return buildParsedEmoteFragment({
+			type: 'emote',
+			text,
+			srcAnimated: emote.url,
+			srcStatic: emote.url,
+		});
+	}
 
 	let srcAnimated = buildTwitchEmoteImageUrl(emote.id);
 	let srcStatic = buildTwitchEmoteImageUrl(emote.id, { format: 'static' });
@@ -1342,7 +1453,9 @@ function buildEmoteFragment(emoteFragment, platform = 'twitch') {
 			? YouTube.thirdPartyEmotes
 			: platform === 'twitch'
 				? Twitch.thirdPartyEmotes
-				: NO_THIRD_PARTY_EMOTES;
+				: platform === 'altstream'
+					? AltStream.thirdPartyEmotes
+					: NO_THIRD_PARTY_EMOTES;
 	const thirdPartyEmote = thirdPartyEmotes.get(text) ?? {};
 
 	// allow third party emotes to override twitch emotes
@@ -1549,6 +1662,17 @@ async function getSevenTvUser(account) {
  */
 async function getYouTubeGlobalEmotes(account) {
 	return slime2.request('get-youtube-global-emotes', {
+		account_id: account.id,
+	});
+}
+
+/**
+ * Returns custom channel emotes uploaded to an AltStream channel.
+ *
+ * @returns {Promise<Object[] | null>}
+ */
+async function getAltStreamEmotes(account) {
+	return slime2.request('get-altstream-emotes', {
 		account_id: account.id,
 	});
 }

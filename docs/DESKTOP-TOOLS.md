@@ -7,10 +7,11 @@ of how many browser sources or layouts are open.
 ## Accounts
 
 Chat connections shows actual reader states and the next scheduled attempt.
-Connected, quiet chat stays connected. YouTube shows gRPC or REST; the REST
-countdown indicates the next poll and retains the 30-second minimum. Reconnect
-now cancels/replaces only that account's reader. Sign in again opens the existing
-authorization dialog. Unassigned read accounts are idle.
+Connected, quiet chat stays connected. YouTube shows gRPC or REST; AltStream
+shows SSE; the REST countdown indicates the next poll and retains the 30-second
+minimum. Reconnect now cancels/replaces only that account's reader. Sign in
+again opens the existing authorization dialog. Unassigned read accounts are
+idle.
 
 `src/helpers/connectionStatus.ts` uses per-reader ownership to ignore stale
 callbacks. The account hooks publish state from the transports rather than
@@ -18,9 +19,10 @@ inferring a disconnection from missing chat messages.
 
 Linked viewer accounts lists widgets that opt into a generic editor. Select a
 widget, search/select or create an identity, and enter comma-separated Twitch
-usernames, YouTube @handles and TikTok usernames. Lookups use that widget's
-assigned read accounts. Numeric Twitch/TikTok IDs and 24-character YouTube UC
-channel IDs work directly. Prefix an all-numeric username with @ for lookup.
+usernames, YouTube @handles, TikTok usernames and AltStream usernames. Lookups
+use that widget's assigned read accounts. Numeric Twitch/TikTok/AltStream IDs,
+AltStream UUIDs and 24-character YouTube UC channel IDs work directly. Prefix
+an all-numeric username with @ for lookup.
 
 Save resolves every input before writing. Ownership conflicts reject the save.
 A chat command or other layout changing the mapping rejects a stale draft:
@@ -96,10 +98,11 @@ Implementation: `src-tauri/src/backup.rs`, `src-tauri/src/commands/backup.rs`,
 
 ## Simulator
 
-Event Simulator adds Twitch, YouTube and TikTok previews, native emotes,
-Twitch GIF messages, YouTube paid/membership events and TikTok gifts. Select a compatible overlay or
-all compatible overlays. Bursts are sequential, capped at 100 events with at
-least 100 ms between events. Stop or leaving the panel cancels a burst.
+Event Simulator adds Twitch, YouTube, TikTok and AltStream previews, native
+emotes, Twitch GIF messages, YouTube paid/membership events, TikTok gifts and
+AltStream stickers, highlights, redemptions and tips. Select a compatible
+overlay or all compatible overlays. Bursts are sequential, capped at 100 events
+with at least 100 ms between events. Stop or leaving the panel cancels a burst.
 Previews need no live account, request no chat API and dispatch no bot events.
 They carry `mock: true`. Existing Twitch tools keep their account-based routing.
 

@@ -39,14 +39,16 @@ export function readLinkedIdentities(
 					] as UserPlatform,
 					account = entry?.[definition.accountField];
 				if (
-					!['twitch', 'youtube', 'tiktok'].includes(platform) ||
+					!['twitch', 'youtube', 'tiktok', 'altstream'].includes(
+						platform,
+					) ||
 					typeof account !== 'string' ||
 					!account ||
 					account.length > 200 ||
 					/[\s|]/.test(account)
 				)
 					throw Error('Invalid linked platform account.');
-				const alias = `${platform}:${platform === 'youtube' ? account : account.toLowerCase()}`,
+				const alias = `${platform}:${platform === 'youtube' || platform === 'altstream' ? account : account.toLowerCase()}`,
 					owner = owners.get(alias);
 				if (owner && owner !== id.toLowerCase())
 					throw Error(

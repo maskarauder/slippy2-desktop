@@ -9,7 +9,7 @@ export type ConnectionUpdate = {
 		| 'error';
 	detail?: string;
 	retryAt?: number;
-	transport?: 'websocket' | 'grpc' | 'rest';
+	transport?: 'websocket' | 'grpc' | 'rest' | 'sse';
 };
 let snapshot: Record<string, ConnectionUpdate> = {};
 const owners = new Map<string, symbol>();

@@ -6,6 +6,7 @@ import type { Account } from '@/helpers/json/accounts';
 import { capitalizeWord } from '@/helpers/string';
 import { useEffect, useState } from 'react';
 import DialogContent from '../DialogContent';
+import AltStreamAuthPage from './AltStreamAuthPage';
 import AuthServicePage from './AuthServicePage';
 import AuthSuccessPage from './AuthSuccessPage';
 import AuthTypePage from './AuthTypePage';
@@ -29,6 +30,7 @@ export type AuthenticationPages =
 	| 'twitch'
 	| 'youtube'
 	| 'tiktok'
+	| 'altstream'
 	| 'success'
 	| 'reauth'
 	| 'slot';
@@ -97,6 +99,16 @@ export default function AuthenticationDialog({
 							},
 				);
 				break;
+			case 'altstream':
+				setTitle('Connect AltStream Read Account');
+				setOnBack(
+					reauth || slot
+						? undefined
+						: () => {
+								setPage('service');
+							},
+				);
+				break;
 			case 'success':
 				setTitle('Account Connected!');
 				setOnBack(undefined);
@@ -155,6 +167,8 @@ function AuthenticationPage() {
 			return <YouTubeAuthPage />;
 		case 'tiktok':
 			return <TikTokAuthPage />;
+		case 'altstream':
+			return <AltStreamAuthPage />;
 		default:
 			return <p>Unknown authentication page.</p>;
 	}

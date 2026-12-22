@@ -1,5 +1,7 @@
 // Compile the actual transport code without requiring a desktop display/toolkit.
 #![allow(dead_code)]
+#[path = "../../src/altstream_api.rs"]
+mod altstream_api;
 #[path = "../../src/backup.rs"]
 mod backup;
 #[path = "../../build_metadata.rs"]

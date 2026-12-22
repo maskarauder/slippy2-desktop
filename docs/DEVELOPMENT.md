@@ -118,14 +118,14 @@ The desktop app owns platform connections. Widget assignments are resolved by
 An account requiring reauthorization must not silently use a different account.
 Each read account has one active reader, regardless of the number of layouts.
 
-| Stage | Twitch | YouTube | TikTok |
-| --- | --- | --- | --- |
-| Account lifecycle | `src/hooks/useTwitchWebsocket.ts` | `src/hooks/useYouTubeChat.ts` | `src/hooks/useTikTokChat.ts` |
-| Transport/recovery | `src/helpers/services/twitch/twitchSession.ts` | `src/helpers/services/youtube/youtubeChatReader.ts`, `src/helpers/services/youtube/youtubeStream.ts`; `src-tauri/src/youtube.rs`, `src-tauri/youtube-stream/` | `src-tauri/src/tiktok.rs`, `src-tauri/src/session_tasks.rs` |
-| Provider event handling | EventSub notifications | `src/helpers/services/youtube/youtubeTypes.ts` and reader batch/deduplication logic | `src/helpers/services/tiktok/tiktokEvents.ts` parses Euler bundles and normalizes supported chat events |
-| Widget envelope | `twitch-event` | `youtube-event` | `tiktok-event` |
+| Stage | Twitch | YouTube | TikTok | AltStream |
+| --- | --- | --- | --- | --- |
+| Account lifecycle | `src/hooks/useTwitchWebsocket.ts` | `src/hooks/useYouTubeChat.ts` | `src/hooks/useTikTokChat.ts` | `src/hooks/useAltStreamChat.ts` |
+| Transport/recovery | `src/helpers/services/twitch/twitchSession.ts` | `src/helpers/services/youtube/youtubeChatReader.ts`, `src/helpers/services/youtube/youtubeStream.ts`; `src-tauri/src/youtube.rs`, `src-tauri/youtube-stream/` | `src-tauri/src/tiktok.rs`, `src-tauri/src/session_tasks.rs` | `src-tauri/src/altstream.rs`, `src-tauri/src/altstream_api.rs`, `src-tauri/src/session_tasks.rs` |
+| Provider event handling | EventSub notifications | `src/helpers/services/youtube/youtubeTypes.ts` and reader batch/deduplication logic | `src/helpers/services/tiktok/tiktokEvents.ts` parses Euler bundles and normalizes supported chat events | `src/helpers/services/altstream/altstreamEvents.ts` parses V2 SSE payloads and normalizes chat, moderation and community events |
+| Widget envelope | `twitch-event` | `youtube-event` | `tiktok-event` | `altstream-event` |
 
-All three converge on `src/helpers/widgetMessage.ts`. It sends each assigned widget
+All four converge on `src/helpers/widgetMessage.ts`. It sends each assigned widget
 an envelope through the native WebSocket server and dispatches a local event for
 bot widgets. The envelope carries the event ID/type, timestamp, account ID and
 provider payload. The overlay host in
@@ -145,6 +145,9 @@ widget; separately installed Villager Chat is not part of Desktop's source tree.
   scope before `.await` so the future remains `Send` for Tauri.
 - `src-tauri/src/commands/tiktok.rs` exposes start/stop/lookup entry points while
   keeping Euler credentials native. Its transport remains in `src-tauri/src/tiktok.rs`.
+- `src-tauri/src/commands/altstream.rs` exposes start/stop/verify/lookup entry
+  points while keeping optional channel bot tokens native. Its SSE transport and
+  API helpers live in `src-tauri/src/altstream.rs` and `src-tauri/src/altstream_api.rs`.
 - Widget/file/font commands remain in `src-tauri/src/commands.rs`. Further moves
   should group related behavior and keep public invoke signatures unchanged.
 - `src/helpers/commands.ts` is the frontend command wrapper;
@@ -187,6 +190,15 @@ are currently five minutes (`OFFLINE_RETRY_DELAY` and `ERROR_RETRY_DELAY` in
 `src-tauri/src/tiktok.rs`). TikTok normalization forwards chat/emotes and final
 gift streaks. Widgets decide which normalized event types they render.
 
+AltStream uses its official V2 SSE stream (`/api/v2/chat/stream`), which sends
+`: ping` keepalive comments every 15 seconds. The native reader uses a 60-second
+read deadline to detect stalled sockets while leaving quiet chat connected,
+backs off exponentially from 5 seconds up to 5 minutes (honoring `Retry-After`
+on HTTP 429), and marks the account for reauthorization on HTTP 401/403 without
+clearing stored credentials. Channel emotes load from `/api/v1/channels/{username}/emotes`
+via `src/helpers/services/emotes/altstream.ts` with shared caching and in-flight
+coalescing, and widgets can request them via `get-altstream-emotes`.
+
 See [CONNECTION-RECOVERY.md](CONNECTION-RECOVERY.md) for TLS initialization,
 TikTok reader panic recovery and YouTube EOF/readiness diagnostic codes.
 
@@ -225,7 +237,7 @@ for the request/event contract, recovery behavior and consumer requirements.
 ## Offline fixtures and regression tests
 
 `tests/fixtures/` contains invented Twitch EventSub frames, YouTube API-shaped
-messages and Euler chat bundles. There are no tokens, real user records or
+messages, Euler chat bundles and AltStream V2 SSE/emote payloads. There are no tokens, real user records or
 downloaded emote assets. `tests/helpers/fixtures.mjs` returns a fresh parsed copy.
 These files can be reused by a separate widget project's harness without adding
 that widget as a Desktop dependency.

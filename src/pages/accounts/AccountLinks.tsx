@@ -25,8 +25,8 @@ import {
 	type UserPlatform,
 } from '@/helpers/services/platformUserLookup';
 import { safeLogText } from '@/helpers/safeLog';
-const platforms: UserPlatform[] = ['twitch', 'youtube', 'tiktok'];
-const blank = () => ({ twitch: '', youtube: '', tiktok: '' });
+const platforms: UserPlatform[] = ['twitch', 'youtube', 'tiktok', 'altstream'];
+const blank = () => ({ twitch: '', youtube: '', tiktok: '', altstream: '' });
 export default function AccountLinks() {
 	const widgets = useWidgetMetas(),
 		choices = Object.entries(widgets).filter(
@@ -178,7 +178,11 @@ function LinkCollection({
 					const isId =
 						platform === 'youtube'
 							? /^UC[-_a-zA-Z0-9]{22}$/.test(token)
-							: /^\d{1,32}$/.test(token);
+							: platform === 'altstream'
+								? /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+										token,
+									) || /^\d{1,32}$/.test(token)
+								: /^\d{1,32}$/.test(token);
 					let account = token;
 					if (!isId) {
 						const assigned = resolveWidgetAccounts(

@@ -131,6 +131,9 @@ function WidgetMetaPreview(widgetMeta: WidgetMeta) {
 						{services.includes('tiktok') && (
 							<AccountServiceTag service='tiktok' />
 						)}
+						{services.includes('altstream') && (
+							<AccountServiceTag service='altstream' />
+						)}
 						{widgetMeta.type.includes('bot') && (
 							<WidgetTypeTag type='bot' />
 						)}

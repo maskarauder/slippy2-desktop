@@ -14,6 +14,7 @@ import useTileSwap from '@/contexts/tile_swap/useTileSwap';
 import WidgetsPanelProvider from '@/contexts/widgets_panel/WidgetsPanelProvider';
 import { TileColor } from '@/helpers/tileColors';
 import { useSystemFontsQuery } from '@/hooks/useSystemFontsQuery';
+import useAltStreamChat from '@/hooks/useAltStreamChat';
 import useTikTokChat from '@/hooks/useTikTokChat';
 import useTwitchBot from '@/hooks/useTwitchBot';
 import useTwitchWebsocket from '@/hooks/useTwitchWebsocket';
@@ -52,6 +53,7 @@ function MainTabsHooksWrapper({ children }: Props.WithChildren) {
 	useTwitchBot();
 	useYouTubeChat();
 	useTikTokChat();
+	useAltStreamChat();
 
 	return children;
 }

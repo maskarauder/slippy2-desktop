@@ -169,6 +169,7 @@ test('unsafe or missing GIF URLs, other platforms, and static mode remain text',
 	}
 	assert.equal(build(h, gif(), 'youtube').querySelector('.chat-gif'), null);
 	assert.equal(build(h, gif(), 'tiktok').querySelector('.chat-gif'), null);
+	assert.equal(build(h, gif(), 'altstream').querySelector('.chat-gif'), null);
 	h.Widget.values.set('use-static-emotes', true);
 	assert.equal(build(h).querySelector('.chat-gif'), null);
 	assert.equal(h.timers.size, 0);

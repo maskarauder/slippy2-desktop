@@ -1,11 +1,11 @@
 import { resolveWidgetAccounts } from '../accountRouting';
-import { lookupTikTokUserId } from '../commands';
+import { lookupAltStreamUserId, lookupTikTokUserId } from '../commands';
 import type { Accounts } from '../json/accounts';
 import { loadWidgetMeta } from '../json/widgetMeta';
 import twitchApi from './twitch/twitchApi';
 import youtubeApi from './youtube/youtubeApi';
 
-export type UserPlatform = 'twitch' | 'youtube' | 'tiktok';
+export type UserPlatform = 'twitch' | 'youtube' | 'tiktok' | 'altstream';
 export type ResolvedPlatformUser = {
 	platform: UserPlatform;
 	id: string;
@@ -36,7 +36,9 @@ export function normalizeLookupUsername(platform: UserPlatform, input: string) {
 			? /^[a-z0-9_]{1,25}$/.test(username)
 			: platform === 'tiktok'
 				? /^[a-z0-9_.]{1,32}$/.test(username)
-				: /^[\p{L}\p{M}\p{N}_.\-·]{1,100}$/u.test(username);
+				: platform === 'altstream'
+					? /^[a-z0-9_-]{1,32}$/.test(username)
+					: /^[\p{L}\p{M}\p{N}_.\-·]{1,100}$/u.test(username);
 	if (!valid)
 		throw new LookupError(
 			`Use a ${platform} username or @handle, without a profile URL or display name.`,
@@ -173,6 +175,8 @@ async function lookup(
 				id = channel.id;
 			}
 		}
+	} else if (platform === 'altstream') {
+		id = await lookupAltStreamUserId(accountId, username);
 	} else {
 		id = await lookupTikTokUserId(accountId, username);
 	}
@@ -180,7 +184,9 @@ async function lookup(
 		typeof id === 'string' &&
 		(platform === 'youtube'
 			? /^UC[-_a-zA-Z0-9]{22}$/.test(id)
-			: /^\d{1,32}$/.test(id));
+			: platform === 'altstream'
+				? /^[a-zA-Z0-9_-]{1,128}$/.test(id)
+				: /^\d{1,32}$/.test(id));
 	if (!validId)
 		throw new LookupError(
 			`No unique ${platform} account was found for @${username}. Check the username or use a stable user ID.`,
@@ -191,12 +197,18 @@ async function lookup(
 function safeLookupError(platform: UserPlatform, error: unknown): LookupError {
 	if (error instanceof LookupError) return error;
 	const nativeCode = typeof error === 'string' ? error : '';
-	const httpMatch = /^TIKTOK_LOOKUP_HTTP_(\d{3})$/.exec(nativeCode);
+	const httpMatch = /^(?:TIKTOK|ALTSTREAM)_LOOKUP_HTTP_(\d{3})$/.exec(
+		nativeCode,
+	);
 	const status = httpMatch
 		? Number(httpMatch[1])
 		: (error as { response?: { status?: number } } | null)?.response
 				?.status;
-	if (status === 401 || nativeCode === 'TIKTOK_LOOKUP_CREDENTIALS') {
+	if (
+		status === 401 ||
+		nativeCode === 'TIKTOK_LOOKUP_CREDENTIALS' ||
+		nativeCode === 'ALTSTREAM_LOOKUP_CREDENTIALS'
+	) {
 		return new LookupError(
 			`${platform} lookup credentials are unavailable or expired. Reconnect the assigned account.`,
 		);
@@ -212,7 +224,11 @@ function safeLookupError(platform: UserPlatform, error: unknown): LookupError {
 		return new LookupError(
 			`${platform} username lookup is rate limited. Please retry later.`,
 		);
-	if (status === 404 || nativeCode === 'TIKTOK_LOOKUP_NOT_FOUND')
+	if (
+		status === 404 ||
+		nativeCode === 'TIKTOK_LOOKUP_NOT_FOUND' ||
+		nativeCode === 'ALTSTREAM_LOOKUP_NOT_FOUND'
+	)
 		return new LookupError(
 			`The ${platform} username was not found. Check the @handle or use a stable user ID.`,
 		);
