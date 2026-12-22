@@ -32,7 +32,7 @@ const bttvApi = {
 				avatar: string;
 				channelEmotes: BttvEmote[];
 				sharedEmotes: BttvEmote[];
-			}>(`/users/${platform}/${userId}`)
+			}>(`/users/${platform}/${encodeURIComponent(userId)}`)
 				.then(response => response.data)
 				.catch(() => null),
 		]);

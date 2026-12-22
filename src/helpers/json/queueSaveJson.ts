@@ -23,21 +23,28 @@ export function queueSaveJsonAfterPath(
 async function settlePreparations() {
 	while (preparing.size) await Promise.all([...preparing]);
 }
+function scheduleDrain(path: string, delayMs = 3000) {
+	if (timers.has(path) || paused.has(path)) return;
+	timers.set(
+		path,
+		setTimeout(() => {
+			timers.delete(path);
+			void drain(path).catch(error => {
+				console.error('Unable to save configuration:', error);
+				if (pending.has(path)) scheduleDrain(path, 5000);
+			});
+		}, delayMs),
+	);
+}
+
 export function queueSaveJson(value: unknown, path: string) {
 	pending.set(path, structuredClone(value));
 	if (!timers.has(path)) {
-		void drain(path).catch(error =>
-			console.error('Unable to save configuration:', error),
-		);
-		timers.set(
-			path,
-			setTimeout(() => {
-				timers.delete(path);
-				void drain(path).catch(error =>
-					console.error('Unable to save configuration:', error),
-				);
-			}, 3000),
-		);
+		void drain(path).catch(error => {
+			console.error('Unable to save configuration:', error);
+			if (pending.has(path)) scheduleDrain(path, 5000);
+		});
+		scheduleDrain(path, 3000);
 	}
 }
 async function drain(path: string): Promise<void> {

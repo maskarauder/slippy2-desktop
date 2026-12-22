@@ -130,6 +130,20 @@ export function normalizeChatEvent(envelope: TikTokEventEnvelope) {
 	};
 }
 
+function safeHttpsEmoteUrl(value: string | null | undefined): string | null {
+	if (!value || value.length > 2048) return null;
+	try {
+		const parsed = new URL(value);
+		return parsed.protocol === 'https:' &&
+			!parsed.username &&
+			!parsed.password
+			? parsed.toString()
+			: null;
+	} catch {
+		return null;
+	}
+}
+
 function buildTikTokFragments(
 	comment: string,
 	rawEmotes: unknown,
@@ -146,9 +160,10 @@ function buildTikTokFragments(
 			const emote = isRecord(rawEmote.emote) ? rawEmote.emote : rawEmote;
 			const image = isRecord(emote.image) ? emote.image : {};
 			const id = firstString(emote, ['emoteId', 'id']);
-			const url =
+			const url = safeHttpsEmoteUrl(
 				firstString(image, ['imageUrl']) ??
-				firstString(rawEmote, ['emoteImageUrl']);
+					firstString(rawEmote, ['emoteImageUrl']),
+			);
 			const numericPosition = Number(rawEmote.placeInComment);
 
 			if (!id || !url) return [];

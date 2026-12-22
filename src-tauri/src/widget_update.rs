@@ -428,9 +428,29 @@ fn save_backup(
 	}))
 }
 
-fn media_fields(settings: &Value, values: &Value) -> Vec<(String, Value)> {
-	fn visit(id: &str, setting: &Value, prefix: &str, values: &Value, output: &mut Vec<(String,
-	Value)>) {
+const MAX_MEDIA_SCHEMA_DEPTH: usize = 16;
+const MAX_MEDIA_SCHEMA_VISITS: usize = 50_000;
+
+fn media_fields(
+	settings: &Value,
+	values: &Value,
+) -> io::Result<Vec<(String, Value)>> {
+	fn visit(
+		id: &str,
+		setting: &Value,
+		prefix: &str,
+		values: &Value,
+		depth: usize,
+		visits: &mut usize,
+		output: &mut Vec<(String, Value)>,
+	) -> io::Result<()> {
+		if depth > MAX_MEDIA_SCHEMA_DEPTH {
+			return Err(invalid("Widget settings schema nesting exceeds limit."));
+		}
+		*visits += 1;
+		if *visits > MAX_MEDIA_SCHEMA_VISITS {
+			return Err(invalid("Widget settings schema exceeds complexity limit."));
+		}
 		let key = if prefix.is_empty() {
 			id.to_string()
 		} else {
@@ -440,33 +460,68 @@ fn media_fields(settings: &Value, values: &Value) -> Vec<(String, Value)> {
 		if kind == "section" {
 			if let Some(children) = setting["settings"].as_object() {
 				for (child_id, child) in children {
-					visit(child_id, child, prefix, values, output);
+					visit(
+						child_id,
+						child,
+						prefix,
+						values,
+						depth + 1,
+						visits,
+						output,
+					)?;
 				}
 			}
 		} else if kind == "multi-section" {
-			if let (Some(rows), Some(children)) = (values[&key].as_array(), setting["settings"].as_object()) {
+			if let (Some(rows), Some(children)) =
+				(values[&key].as_array(), setting["settings"].as_object())
+			{
 				for row in rows.iter().filter_map(Value::as_str) {
 					for (child_id, child) in children {
-						visit(child_id, child, row, values, output);
+						visit(
+							child_id,
+							child,
+							row,
+							values,
+							depth + 1,
+							visits,
+							output,
+						)?;
 					}
 				}
 			}
-		} else if ["image-input", "audio-input", "video-input", "multi-image-input", "multi-audio-input",
-		"multi-video-input"].contains(&kind) {
-			output.push((key.clone(), values.get(&key).or_else(|| setting.get("defaultValue")).cloned().unwrap_or(Value::Null)));
+		} else if [
+			"image-input",
+			"audio-input",
+			"video-input",
+			"multi-image-input",
+			"multi-audio-input",
+			"multi-video-input",
+		]
+		.contains(&kind)
+		{
+			output.push((
+				key.clone(),
+				values
+					.get(&key)
+					.or_else(|| setting.get("defaultValue"))
+					.cloned()
+					.unwrap_or(Value::Null),
+			));
 		}
+		Ok(())
 	}
 	let mut output = Vec::new();
+	let mut visits = 0usize;
 	if let Some(categories) = settings.as_object() {
 		for category in categories.values() {
 			if let Some(children) = category["settings"].as_object() {
 				for (id, setting) in children {
-					visit(id, setting, "", values, &mut output);
+					visit(id, setting, "", values, 0, &mut visits, &mut output)?;
 				}
 			}
 		}
 	}
-	output
+	Ok(output)
 }
 
 fn preserve_media(
@@ -475,7 +530,7 @@ fn preserve_media(
 	settings: &Value,
 	values: &Value,
 ) -> io::Result<()> {
-	for (_, media) in media_fields(settings, values) {
+	for (_, media) in media_fields(settings, values)? {
 		let refs = match &media {
 			Value::String(text) => vec![text.as_str()], Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
 			_ => vec![]

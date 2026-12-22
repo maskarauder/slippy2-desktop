@@ -1,6 +1,8 @@
+use crate::file;
 use std::{
-	fs::File,
+	fs::{self, File},
 	io::{Read, Seek, SeekFrom},
+	path::PathBuf,
 };
 use tauri::{AppHandle, Manager};
 #[tauri::command]
@@ -35,4 +37,45 @@ pub async fn read_recent_log(app: AppHandle) -> Result<String, String> {
 	})
 	.await
 	.map_err(|_| "Log reader stopped.".to_string())?
+}
+
+#[tauri::command]
+pub async fn export_diagnostics_json(
+	json_string: String,
+	destination: String,
+	app: AppHandle,
+) -> Result<(), String> {
+	if json_string.len() as u64 > file::MAX_JSON_BYTES {
+		return Err("Diagnostics payload exceeds size limit.".into());
+	}
+	let mut target = PathBuf::from(&destination);
+	if destination.is_empty()
+		|| destination.len() > 4096
+		|| destination.bytes().any(|b| b < 0x20 || b == 0x7f)
+		|| !target.is_absolute()
+	{
+		return Err("Invalid diagnostics export path.".into());
+	}
+	target.set_extension("json");
+	let config_root = file::config_path(&app);
+	let tiles_root = file::tiles_path(&app);
+	if target.starts_with(&config_root) || target.starts_with(&tiles_root) {
+		return Err(
+			"Choose a diagnostics destination outside Slippy2 Desktop's internal directories."
+				.into(),
+		);
+	}
+	tokio::task::spawn_blocking(move || {
+		if file::is_symlink(&target) {
+			return Err("Refusing to overwrite a symlink.".to_string());
+		}
+		if let Some(parent) = target.parent() {
+			fs::create_dir_all(parent)
+				.map_err(|_| "Unable to prepare export folder.".to_string())?;
+		}
+		fs::write(&target, json_string)
+			.map_err(|_| "Unable to write diagnostics file.".to_string())
+	})
+	.await
+	.map_err(|_| "Diagnostics export stopped.".to_string())?
 }

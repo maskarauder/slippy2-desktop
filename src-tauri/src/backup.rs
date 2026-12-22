@@ -383,9 +383,30 @@ fn cleanup(paths: &Paths, token: &str) -> io::Result<()> {
 	remove_dir(&paths.stage(token)?)?;
 	fs::remove_file(paths.state.join("restore-pending.json"))
 }
+fn sweep_orphaned_stages(paths: &Paths, keep_token: Option<&str>) {
+	let Ok(entries) = fs::read_dir(&paths.state) else {
+		return;
+	};
+	let keep_name = keep_token.map(|t| format!("restore-stage-{t}"));
+	for entry in entries.flatten() {
+		let name = entry.file_name();
+		let Some(name_str) = name.to_str() else {
+			continue;
+		};
+		if !name_str.starts_with("restore-stage-") {
+			continue;
+		}
+		if keep_name.as_deref() == Some(name_str) {
+			continue;
+		}
+		let _ = remove_dir(&entry.path());
+	}
+}
+
 pub fn apply_pending(paths: &Paths) -> io::Result<()> {
 	let journal = paths.state.join("restore-pending.json");
 	if !journal.exists() {
+		sweep_orphaned_stages(paths, None);
 		return Ok(());
 	}
 	let mut record = json_file(&journal)?;
@@ -393,6 +414,7 @@ pub fn apply_pending(paths: &Paths) -> io::Result<()> {
 		.as_str()
 		.ok_or_else(|| invalid("Invalid restore journal."))?
 		.to_owned();
+	sweep_orphaned_stages(paths, Some(&token));
 	let stage = paths.stage(&token)?;
 	if record["phase"] == "committed" {
 		return cleanup(paths, &token);
@@ -650,6 +672,17 @@ mod tests {
 				"unchanged"
 			);
 		}
+		fs::remove_dir_all(p.state).unwrap();
+	}
+
+	#[test]
+	fn apply_pending_sweeps_orphaned_restore_stages() {
+		let p = paths();
+		let orphan = p.state.join("restore-stage-000000000000000000000000000000aa");
+		fs::create_dir_all(&orphan).unwrap();
+		fs::write(orphan.join("leftover.txt"), "data").unwrap();
+		apply_pending(&p).unwrap();
+		assert!(!orphan.exists());
 		fs::remove_dir_all(p.state).unwrap();
 	}
 }

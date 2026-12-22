@@ -4,6 +4,9 @@
 // ***************************************************************************
 /** @type {Map<String, [(value: any) => void, (reason?: any) => void]>} */
 const RequestMap = new Map();
+const MAX_PENDING_REQUESTS = 64;
+const REQUEST_TIMEOUT_MS = 30000;
+let requestSequence = 0;
 
 const Widget = {
 	readAccount: { id: '', serviceId: '' },
@@ -133,15 +136,15 @@ function responseListener(event) {
 	const resolveReject = RequestMap.get(request_id);
 	if (!resolveReject) return;
 
+	// delete the related resolver before invoking it
+	RequestMap.delete(request_id);
+
 	const [resolve, reject] = resolveReject;
 	if (response instanceof Object && 'error' in response) {
 		reject(response.error);
 	} else {
 		resolve(response);
 	}
-
-	// delete the related resolver
-	RequestMap.delete(request_id);
 }
 
 // Requests
@@ -181,10 +184,31 @@ async function sendChatMessage(
  * @param {any} payload - Request data
  */
 async function sendRequest(type, payload) {
-	const requestId = `${type}_${Date.now()}`;
+	if (RequestMap.size >= MAX_PENDING_REQUESTS) {
+		throw new Error('Too many pending widget requests.');
+	}
+	const requestId = `${type}_${Date.now()}_${++requestSequence}`;
 
 	return new Promise((resolve, reject) => {
-		RequestMap.set(requestId, [resolve, reject]);
+		const cleanup = () => {
+			clearTimeout(timeout);
+			RequestMap.delete(requestId);
+		};
+		const timeout = setTimeout(() => {
+			cleanup();
+			reject(new Error(`Widget request timed out: ${type}`));
+		}, REQUEST_TIMEOUT_MS);
+
+		RequestMap.set(requestId, [
+			value => {
+				cleanup();
+				resolve(value);
+			},
+			error => {
+				cleanup();
+				reject(error);
+			},
+		]);
 		send('slime2:request', {
 			request_id: requestId,
 			request_type: type,

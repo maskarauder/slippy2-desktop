@@ -87,6 +87,8 @@ struct Entry {
 	stream: AsyncMutex<Option<Streaming<LiveChatMessageListResponse>>>,
 }
 
+const MAX_YOUTUBE_STREAMS: usize = 64;
+
 /// One native connection per account. Session IDs protect a newer connection
 /// from delayed cleanup commands belonging to an older frontend reader.
 #[derive(Default)]
@@ -129,11 +131,21 @@ impl YouTubeStreams {
 			cancel,
 			stream: AsyncMutex::new(None),
 		});
-		let old = self
-			.entries
-			.lock()
-			.unwrap()
-			.insert(account_id.clone(), entry.clone());
+		let old = {
+			let mut entries = self
+				.entries
+				.lock()
+				.unwrap_or_else(|poisoned| poisoned.into_inner());
+			if !entries.contains_key(&account_id)
+				&& entries.len() >= MAX_YOUTUBE_STREAMS
+			{
+				return Err(StreamError::new(
+					Code::ResourceExhausted,
+					"Too many concurrent YouTube chat streams.",
+				));
+			}
+			entries.insert(account_id.clone(), entry.clone())
+		};
 		if let Some(old) = old {
 			old.cancel.send_replace(true);
 		}
@@ -163,7 +175,7 @@ impl YouTubeStreams {
 		let entry = self
 			.entries
 			.lock()
-			.unwrap()
+			.unwrap_or_else(|poisoned| poisoned.into_inner())
 			.get(account_id)
 			.filter(|entry| entry.id == session_id)
 			.cloned()
@@ -191,7 +203,10 @@ impl YouTubeStreams {
 	}
 
 	pub fn close(&self, account_id: &str, session_id: &str) {
-		let mut entries = self.entries.lock().unwrap();
+		let mut entries = self
+			.entries
+			.lock()
+			.unwrap_or_else(|poisoned| poisoned.into_inner());
 		if entries
 			.get(account_id)
 			.is_some_and(|entry| entry.id == session_id)

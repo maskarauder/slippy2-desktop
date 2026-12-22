@@ -1,10 +1,10 @@
 import {
-	type Account,
 	type Accounts,
 	deleteTokens,
 	loadAccounts,
 } from '@/helpers/json/accounts';
 import twitchApi from '@/helpers/services/twitch/twitchApi';
+import { TwitchReauthorizationError } from '@/helpers/services/twitch/twitchAuth';
 import youtubeApi from '@/helpers/services/youtube/youtubeApi';
 import { YouTubeReauthorizationError } from '@/helpers/services/youtube/youtubeAuth';
 import { getYouTubeErrorDetails } from '@/helpers/services/youtube/youtubeError';
@@ -24,13 +24,10 @@ import {
 export default function AccountsProvider({ children }: Props.WithChildren) {
 	const [accounts, dispatch] = useReducer(accountsReducer, {});
 	const appliedSlots = useRef<WidgetAccountSlots>({});
+	const refreshedProfiles = useRef(new Set<string>());
 
 	function setAccounts(accounts: Accounts) {
 		dispatch({ type: 'set', accounts });
-	}
-
-	function updateAccount(account: Account) {
-		dispatch({ type: 'add', account });
 	}
 
 	useEffect(() => {
@@ -48,41 +45,60 @@ export default function AccountsProvider({ children }: Props.WithChildren) {
 	}, []);
 
 	useEffect(() => {
+		let cancelled = false;
 		async function getAccounts() {
-			const accounts = await loadAccounts();
+			const loaded = await loadAccounts();
+			if (cancelled) return;
 			setAccounts(
-				replaceWidgetAccountSlots(accounts, appliedSlots.current),
+				replaceWidgetAccountSlots(loaded, appliedSlots.current),
 			);
 		}
 
-		getAccounts();
+		void getAccounts();
+		return () => {
+			cancelled = true;
+		};
 	}, []);
 
 	useEffect(() => {
-		Promise.all(
-			Object.values(accounts).map(async account => {
-				if (account.reauthorize) return;
+		const controller = new AbortController();
+		const activeIds = new Set(Object.keys(accounts));
+		for (const id of refreshedProfiles.current) {
+			if (!activeIds.has(id) || accounts[id]?.reauthorize) {
+				refreshedProfiles.current.delete(id);
+			}
+		}
 
+		const pendingAccounts = Object.values(accounts).filter(
+			account =>
+				!account.reauthorize &&
+				(account.service === 'twitch' ||
+					account.service === 'youtube') &&
+				!refreshedProfiles.current.has(account.id),
+		);
+		if (pendingAccounts.length === 0) return;
+
+		void Promise.all(
+			pendingAccounts.map(async account => {
+				refreshedProfiles.current.add(account.id);
 				try {
 					if (account.service === 'twitch') {
-						// update user details
 						const response = await twitchApi.getUser(
 							account.id,
 							account.serviceId,
 						);
+						if (controller.signal.aborted) return;
 						const user = response.data.data[0];
-						if (!user)
-							throw new Error(
-								'Twitch user not found while updating!',
-							);
+						if (!user) return;
 
 						if (
 							account.username !== user.login ||
 							account.displayName !== user.display_name ||
 							account.image !== user.profile_image_url
 						) {
-							updateAccount({
-								...account,
+							dispatch({
+								type: 'update-profile',
+								id: account.id,
 								username: user.login,
 								displayName: user.display_name,
 								image: user.profile_image_url,
@@ -92,12 +108,9 @@ export default function AccountsProvider({ children }: Props.WithChildren) {
 						const response = await youtubeApi.getMyChannel(
 							account.id,
 						);
+						if (controller.signal.aborted) return;
 						const channel = response.data.items?.[0];
-						if (!channel) {
-							throw new Error(
-								'YouTube channel not found while updating!',
-							);
-						}
+						if (!channel) return;
 
 						const username =
 							channel.snippet.customUrl?.replace(/^@/, '') ??
@@ -112,8 +125,9 @@ export default function AccountsProvider({ children }: Props.WithChildren) {
 							account.displayName !== channel.snippet.title ||
 							account.image !== image
 						) {
-							updateAccount({
-								...account,
+							dispatch({
+								type: 'update-profile',
+								id: account.id,
 								username,
 								displayName: channel.snippet.title,
 								image,
@@ -121,24 +135,30 @@ export default function AccountsProvider({ children }: Props.WithChildren) {
 						}
 					}
 				} catch (error) {
+					if (controller.signal.aborted) return;
 					console.error(
 						`Unable to update ${account.service} account:`,
 						account.service === 'youtube'
 							? getYouTubeErrorDetails(error)
 							: error,
 					);
-					if (
-						account.service === 'youtube' &&
-						!(error instanceof YouTubeReauthorizationError) &&
-						!(
-							axios.isAxiosError(error) &&
-							error.response?.status === 401
-						)
-					) {
+					const isAuthError =
+						account.service === 'twitch'
+							? error instanceof TwitchReauthorizationError ||
+								(axios.isAxiosError(error) &&
+									error.response?.status === 401)
+							: error instanceof YouTubeReauthorizationError ||
+								(axios.isAxiosError(error) &&
+									error.response?.status === 401);
+					if (!isAuthError) {
 						return;
 					}
 
-					updateAccount({ ...account, reauthorize: true });
+					dispatch({
+						type: 'set-reauthorize',
+						id: account.id,
+						reauthorize: true,
+					});
 
 					try {
 						await deleteTokens(account.id);
@@ -148,6 +168,10 @@ export default function AccountsProvider({ children }: Props.WithChildren) {
 				}
 			}),
 		);
+
+		return () => {
+			controller.abort();
+		};
 	}, [accounts]);
 
 	return (

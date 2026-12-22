@@ -410,3 +410,17 @@ fn widget_updates_accept_altstream_account_slots() {
 	let prepared = prepare(&f.paths, &f.zip_entries(entries), &["widget_left".into()], TOKEN).unwrap();
 	discard(prepared).unwrap();
 }
+#[test]
+fn deeply_nested_media_schema_is_bounded() {
+	let mut schema = json!({"img": {"type": "image-input"}});
+	for depth in 0..30 {
+		schema = json!({
+			format!("sec_{depth}"): {
+				"type": "section",
+				"settings": schema
+			}
+		});
+	}
+	let fields = media_fields(&schema, &json!({}));
+	assert!(fields.is_err());
+}

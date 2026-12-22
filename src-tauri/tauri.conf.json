@@ -86,7 +86,7 @@
 				"window-state"
 			],
 			"csp": {
-				"default-src": ["'self'", "http://localhost:*"],
+				"default-src": ["'self'"],
 				"connect-src": [
 					"ipc:",
 					"http://ipc.localhost",
@@ -105,7 +105,36 @@
 				],
 				"style-src": ["'self'", "https://fonts.googleapis.com"],
 				"font-src": ["https://fonts.gstatic.com"],
+				"img-src": ["'self'", "http://localhost:57143", "https:", "data:"],
+				"media-src": ["'self'", "http://localhost:57143", "https:", "data:"],
+				"worker-src": ["'self'", "http://localhost:57143", "blob:"],
+				"script-src": ["'self'", "http://localhost:57143"],
+				"script-src-elem": ["'self'"]
+			},
+			"devCsp": {
+				"default-src": ["'self'", "http://localhost:*"],
+				"connect-src": [
+					"ipc:",
+					"http://ipc.localhost",
+					"http://localhost:*",
+					"ws://localhost:*",
+					"https://id.twitch.tv",
+					"https://api.twitch.tv",
+					"https://api.github.com",
+					"wss://eventsub.wss.twitch.tv",
+					"https://www.googleapis.com",
+					"https://api.pronouns.alejo.io",
+					"https://pronoundb.org",
+					"https://api.betterttv.net",
+					"https://api.frankerfacez.com",
+					"https://7tv.io",
+					"wss://events.7tv.io",
+					"https://pluralmind.chat"
+				],
+				"style-src": ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+				"font-src": ["https://fonts.gstatic.com"],
 				"img-src": ["'self'", "http://localhost:*", "https:", "data:"],
+				"media-src": ["'self'", "http://localhost:*", "https:", "data:"],
 				"worker-src": ["'self'", "http://localhost:*", "blob:"],
 				"script-src-elem": ["'self'", "http://localhost:*"]
 			}

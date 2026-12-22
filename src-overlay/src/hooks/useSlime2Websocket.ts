@@ -214,8 +214,12 @@ export default function useSlime2Websocket(ready = true) {
 					},
 				});
 				try {
+					const messageBytes =
+						typeof TextEncoder === 'function'
+							? new TextEncoder().encode(message).byteLength
+							: message.length * 4;
 					if (
-						message.length > 512 * 1024 ||
+						messageBytes > 512 * 1024 ||
 						websocket.bufferedAmount > 1024 * 1024
 					)
 						throw new Error(
@@ -245,11 +249,14 @@ export default function useSlime2Websocket(ready = true) {
 		// listen to websocket messages from slime2 to widget
 		websocket.onmessage = async (messageEvent: MessageEvent<any>) => {
 			try {
-				const { widgetId, type, data } = WebSocketEvent.parse(
-					JSON.parse(messageEvent.data),
-				);
+				const {
+					widgetId: eventWidgetId,
+					type,
+					data,
+				} = WebSocketEvent.parse(JSON.parse(messageEvent.data));
 
 				if (websocketRef.current !== websocket) return;
+				if (eventWidgetId !== widgetId) return;
 				if (type === 'registered') {
 					if (registeredRef.current) return;
 					registeredRef.current = true;
@@ -295,7 +302,7 @@ export default function useSlime2Websocket(ready = true) {
 					}
 				} else {
 					const newType = `slime2:${type}`;
-					const newData = { widget_id: widgetId, ...data };
+					const newData = { widget_id: eventWidgetId, ...data };
 
 					if (devLogEventsRef.current) {
 						console.info(
@@ -342,6 +349,12 @@ export default function useSlime2Websocket(ready = true) {
 				reject(new Error('Slippy2 Desktop disconnected during the request.'));
 			}
 			requestMapRef.current.clear();
+			if (event.code === 4001) {
+				console.error(
+					'Widget authentication failed. Copy a new OBS URL from Slippy2 Desktop.',
+				);
+				return;
+			}
 			if (event.code !== 3000 && mountedRef.current) reconnect();
 		};
 	}, [widgetId]);
@@ -358,7 +371,7 @@ export default function useSlime2Websocket(ready = true) {
 		// deviate delay from -500 to 500 milliseconds
 		const deviation = Math.random() * 1000 - 500;
 
-		const reconnectDelay = Math.max(0, Math.floor(baseDelay + deviation));
+		const reconnectDelay = Math.max(250, Math.floor(baseDelay + deviation));
 
 		connectAttemptRef.current += 1;
 		console.info(
@@ -385,7 +398,12 @@ export default function useSlime2Websocket(ready = true) {
 			clearTimeout(reconnectTimerRef.current ?? undefined);
 			reconnectTimerRef.current = null;
 			clearTimeout(registrationTimerRef.current ?? undefined);
+			registrationTimerRef.current = null;
 			stopHeartbeat();
+			for (const [, reject] of requestMapRef.current.values()) {
+				reject(new Error('Slippy2 Desktop is disconnected.'));
+			}
+			requestMapRef.current.clear();
 
 			websocketRef.current?.close(3000, 'Component Unmounted');
 			globalThis.slime2.request = async () => {

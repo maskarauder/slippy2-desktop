@@ -1,6 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { z } from 'zod/mini';
 import Widget from '../components/Widget';
+import { assertValidWidgetId } from '../helpers/serverUrl';
 import { getHtml, getMeta } from '../helpers/widgetApi';
 
 const searchSchema = z.object({
@@ -15,6 +16,7 @@ export const Route = createFileRoute('/$')({
 	},
 	loader: async ({ deps }) => {
 		const { widgetId, dark } = deps;
+		assertValidWidgetId(widgetId);
 
 		// get widget data
 		const [html, meta] = await Promise.all([

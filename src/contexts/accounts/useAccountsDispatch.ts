@@ -14,6 +14,18 @@ import {
 type AccountsAction =
 	| { type: 'widget-update-slots'; slots: WidgetAccountSlots }
 	| {
+			type: 'update-profile';
+			id: string;
+			username: string;
+			displayName: string;
+			image: string;
+	  }
+	| {
+			type: 'set-reauthorize';
+			id: string;
+			reauthorize: boolean;
+	  }
+	| {
 			type: 'add';
 			account: Account;
 	  }
@@ -62,6 +74,7 @@ export function useAccountsDispatch() {
 
 	const removeAccount = (id: string) => {
 		dispatch({ type: 'remove', id });
+		void deleteTokens(id).catch(() => {});
 	};
 
 	const setDefaultAccount = (
@@ -114,6 +127,21 @@ export function accountsReducer(
 		case 'set': {
 			return action.accounts;
 		}
+		case 'update-profile': {
+			const existing = newState[action.id];
+			if (!existing) return state;
+			existing.username = action.username;
+			existing.displayName = action.displayName;
+			existing.image = action.image;
+			break;
+		}
+		case 'set-reauthorize': {
+			const existing = newState[action.id];
+			if (!existing || existing.reauthorize === action.reauthorize)
+				return state;
+			existing.reauthorize = action.reauthorize;
+			break;
+		}
 		case 'add': {
 			// deep copy data
 			const newAccount: Account = structuredClone(action.account);
@@ -146,10 +174,6 @@ export function accountsReducer(
 			break;
 		}
 		case 'remove': {
-			const account = newState[action.id];
-
-			if (account) deleteTokens(account.id);
-
 			delete newState[action.id];
 			break;
 		}

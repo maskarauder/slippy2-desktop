@@ -6,11 +6,73 @@ import Random from '@/helpers/random';
 import { randomMockUser } from '../mock';
 import { MOCK_PRONOUNS } from './pronouns';
 
-pluralmind.updateConfig({
-	cacheDuration: 5 * 60 * 1000, // 5 minutes
-});
+const CACHE_TTL_MS = 5 * 60 * 1000;
+const MAX_CACHE_ENTRIES = 1000;
+const MAX_PENDING_FETCHES = 64;
+const FETCH_TIMEOUT_MS = 5000;
+const TWITCH_USER_ID = /^\d{1,32}$/;
+
+const systemCache = new Map<
+	string,
+	{ system: System | null; expiresAt: number }
+>();
+const pendingFetches = new Map<string, Promise<System | null>>();
 
 export const MOCK_PROXY_PREFIX = 'm: ';
+
+async function fetchBoundedSystem(userId: string): Promise<System | null> {
+	const now = Date.now();
+	const cached = systemCache.get(userId);
+	if (cached && cached.expiresAt > now) {
+		// Refresh LRU position.
+		systemCache.delete(userId);
+		systemCache.set(userId, cached);
+		return cached.system;
+	}
+	if (cached) systemCache.delete(userId);
+
+	const inFlight = pendingFetches.get(userId);
+	if (inFlight) return inFlight;
+	if (pendingFetches.size >= MAX_PENDING_FETCHES) return cached?.system ?? null;
+
+	let task!: Promise<System | null>;
+	task = (async () => {
+		try {
+			const response = await fetch(
+				`https://pluralmind.chat/api/v2/system/${encodeURIComponent(userId)}`,
+				{
+					credentials: 'omit',
+					signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+				},
+			);
+			let system: System | null;
+			if (response.ok) {
+				system = (await response.json()) as System;
+			} else if (response.status === 404) {
+				system = null;
+			} else {
+				return cached?.system ?? null;
+			}
+			const expiresAt = Date.now() + CACHE_TTL_MS;
+			systemCache.delete(userId);
+			systemCache.set(userId, { system, expiresAt });
+			while (systemCache.size > MAX_CACHE_ENTRIES) {
+				const oldest = systemCache.keys().next().value;
+				if (oldest !== undefined) systemCache.delete(oldest);
+				else break;
+			}
+			return system;
+		} catch {
+			return cached?.system ?? null;
+		} finally {
+			if (pendingFetches.get(userId) === task) {
+				pendingFetches.delete(userId);
+			}
+		}
+	})();
+	pendingFetches.set(userId, task);
+	return task;
+}
 
 export async function getSystemProxiedMessage(
 	platform: 'twitch',
@@ -20,7 +82,14 @@ export async function getSystemProxiedMessage(
 	if (platform !== 'twitch' || !message) return null;
 
 	try {
-		const system = userId.startsWith('mock_') ? createMockSystem() : await pluralmind.getSystem(userId);
+		let system: System | null;
+		if (userId.startsWith('mock_')) {
+			system = createMockSystem();
+		} else {
+			if (!TWITCH_USER_ID.test(userId)) return null;
+			system = await fetchBoundedSystem(userId);
+		}
+		if (!system) return null;
 		return pluralmind.getProxiedMessage(system, message) ?? null;
 	} catch (e) {
 		console.error('Pluralmind error:', e);

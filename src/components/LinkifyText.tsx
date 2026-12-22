@@ -1,6 +1,6 @@
 import clsx from 'clsx';
 import Linkify from 'linkify-react';
-import ExternalLink from './ExternalLink';
+import ExternalLink, { isSafeExternalHref } from './ExternalLink';
 
 type LinkifyTextProps = {
 	linkClassName?: string;
@@ -24,8 +24,16 @@ export default function LinkifyText(
 				target: '_blank',
 				nl2br: true, // converts \n line breaks to <br> tags
 				className: clsx('inline underline', linkClassName),
+				validate: (value, type) =>
+					type === 'url' &&
+					isSafeExternalHref(
+						/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value)
+							? value
+							: `https://${value}`,
+					),
 				render: ({ attributes, content }) => {
 					const { href, class: className } = attributes;
+					if (!href || !isSafeExternalHref(href)) return content;
 					return (
 						<ExternalLink href={href} className={className}>
 							{content}

@@ -5,15 +5,18 @@ const alejoPronounsAxios = axios.create({
 	baseURL: 'https://api.pronouns.alejo.io/v1',
 });
 
+const TWITCH_USERNAME = /^[a-zA-Z0-9_]{1,25}$/;
+
 const alejoPronounsApi = {
 	async getUser(username: string) {
+		if (!TWITCH_USERNAME.test(username)) return null;
 		const user = await alejoPronounsAxios
 			.get<{
 				channel_id: string;
 				channel_login: string;
 				pronoun_id: string;
 				alt_pronoun_id: string | null;
-			}>(`/users/${username}`)
+			}>(`/users/${encodeURIComponent(username.toLowerCase())}`)
 			.then(response => response.data)
 			.catch(() => null);
 

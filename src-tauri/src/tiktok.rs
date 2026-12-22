@@ -1,6 +1,7 @@
 use crate::session_tasks::{guard_reader, SessionTasks};
 use futures::{SinkExt, StreamExt};
 use serde::Serialize;
+use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
 use tokio::time::{sleep, timeout, Duration};
 use tokio_tungstenite::{
@@ -22,7 +23,7 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 pub struct TikTokConnections {
-	tasks: SessionTasks,
+	tasks: Arc<SessionTasks>,
 }
 
 impl TikTokConnections {
@@ -36,6 +37,7 @@ impl TikTokConnections {
 	) {
 		let task_account_id = account_id.clone();
 		let task_session_id = session_id.clone();
+		let tasks_cleanup = self.tasks.clone();
 		self.tasks
 			.replace(account_id, session_id, || {
 				tokio::spawn(async move {
@@ -66,6 +68,9 @@ impl TikTokConnections {
 						);
 						sleep(ERROR_RETRY_DELAY).await;
 					}
+					tasks_cleanup
+						.finish(&task_account_id, &task_session_id)
+						.await;
 				})
 			})
 			.await;

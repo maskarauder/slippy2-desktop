@@ -83,7 +83,7 @@ const ffzApi = {
 					css: string | null;
 				};
 				sets: FfzSets;
-			}>(`/room/${roomType}/${userId}`)
+			}>(`/room/${roomType}/${encodeURIComponent(userId)}`)
 				.then(response => response.data)
 				.catch(() => null),
 		]);
@@ -96,22 +96,53 @@ const ffzApi = {
 			setId => globalData?.sets?.[setId]?.emoticons ?? [],
 		);
 
+		const safeHttpsUrl = (value: unknown): string | null => {
+			if (typeof value !== 'string' || value.length > 2048) return null;
+			const normalized = value.startsWith('//') ? `https:${value}` : value;
+			try {
+				const parsed = new URL(normalized);
+				return parsed.protocol === 'https:' &&
+					!parsed.username &&
+					!parsed.password
+					? parsed.toString()
+					: null;
+			} catch {
+				return null;
+			}
+		};
+		const sanitizeUrls = (
+			map: FfzImageUrls | null | undefined,
+		): FfzImageUrls | null => {
+			if (!map) return null;
+			const u1 = safeHttpsUrl(map['1']);
+			if (!u1) return null;
+			return {
+				'1': u1,
+				'2': safeHttpsUrl(map['2']),
+				'4': safeHttpsUrl(map['4']),
+			};
+		};
+
 		return {
-			moderator_badge: room?.moderator_badge ?? null,
-			vip_badge: room?.vip_badge ?? null,
-			mod_urls: room?.mod_urls ?? null,
+			moderator_badge: safeHttpsUrl(room?.moderator_badge),
+			vip_badge: sanitizeUrls(room?.vip_badge),
+			mod_urls: sanitizeUrls(room?.mod_urls),
 			user_badges: room?.user_badges ?? {},
 			user_badge_ids: room?.user_badge_ids ?? {},
-			emotes: [...globalEmotes, ...(roomSet?.emoticons ?? [])].map(
+			emotes: [...globalEmotes, ...(roomSet?.emoticons ?? [])].flatMap(
 				emote => {
-					return {
-						id: emote.id,
-						name: emote.name,
-						height: emote.height,
-						width: emote.width,
-						urls: emote.urls,
-						animated: emote.animated,
-					};
+					const urls = sanitizeUrls(emote.urls);
+					if (!urls) return [];
+					return [
+						{
+							id: emote.id,
+							name: emote.name,
+							height: emote.height,
+							width: emote.width,
+							urls,
+							animated: sanitizeUrls(emote.animated),
+						},
+					];
 				},
 			),
 		};

@@ -28,6 +28,8 @@ import {
 	getSharedWidgetStorage,
 	setSharedWidgetStorage,
 } from '@@/json/widgetSharedStorage';
+import { LEGACY_LOCAL_MEDIA_PREFIX } from '@/helpers/media';
+import { flushQueuedSaves } from '@@/json/queueSaveJson';
 import {
 	loadWidgetValues,
 	saveWidgetValues,
@@ -39,6 +41,36 @@ import { useEffect, useRef } from 'react';
 import { z } from 'zod/mini';
 
 const COMBINED_REQUEST_EVENT_TYPE = 'widget-request';
+const MAX_POST_VALUES_KEYS = 512;
+const MAX_POST_VALUES_BYTES = 256 * 1024;
+const postValuesLocks = new Map<string, Promise<unknown>>();
+
+function containsLegacyLocalMedia(value: unknown): boolean {
+	if (typeof value === 'string') {
+		return value.startsWith(LEGACY_LOCAL_MEDIA_PREFIX);
+	}
+	if (Array.isArray(value)) {
+		return value.some(containsLegacyLocalMedia);
+	}
+	if (value && typeof value === 'object') {
+		return Object.values(value).some(containsLegacyLocalMedia);
+	}
+	return false;
+}
+
+function serializePostValues<T>(
+	widgetId: string,
+	work: () => Promise<T>,
+): Promise<T> {
+	const prior = postValuesLocks.get(widgetId) ?? Promise.resolve();
+	const next = prior.then(work, work);
+	postValuesLocks.set(widgetId, next);
+	return next.finally(() => {
+		if (postValuesLocks.get(widgetId) === next) {
+			postValuesLocks.delete(widgetId);
+		}
+	});
+}
 
 export default function useWidgetRequest() {
 	const accounts = useAccounts();
@@ -67,9 +99,11 @@ export default function useWidgetRequest() {
 
 		addEventListener('bot-request', botRequestListener);
 
+		let disposed = false;
 		const unlistenPromise = getCurrentWebviewWindow().listen<
 			z.infer<typeof WidgetRequestZ>
 		>('websocket-request', event => {
+			if (disposed) return;
 			dispatchEvent(
 				new CustomEvent(COMBINED_REQUEST_EVENT_TYPE, {
 					detail: event.payload,
@@ -78,11 +112,14 @@ export default function useWidgetRequest() {
 		});
 
 		return () => {
+			disposed = true;
 			removeEventListener('bot-request', botRequestListener);
 
-			unlistenPromise.then(unlisten => {
-				if (unlisten) unlisten();
-			});
+			void unlistenPromise
+				.then(unlisten => {
+					if (unlisten) unlisten();
+				})
+				.catch(error => logZodError(error));
 		};
 	}, []);
 
@@ -293,7 +330,10 @@ export default function useWidgetRequest() {
 					}
 					case 'get-twitch-global-badges': {
 						const { account_id } = request.payload;
-						const account = getValidAccount(account_id);
+						const account = getValidAccount(account_id, {
+							service: 'twitch',
+							type: 'read',
+						});
 
 						const globalBadges = await twitchApi.getGlobalBadges(
 							account.id,
@@ -415,49 +455,67 @@ export default function useWidgetRequest() {
 						break;
 					}
 					case 'post-slime2-values': {
-						const generation = widgetUpdateGeneration(widget_id);
-						if (isWidgetUpdating(widget_id))
-							throw new Error(
-								'Widget update in progress. Retry after the widget reloads.',
-							);
 						const sentValues = request.payload;
-
-						// load settings and values from json
-						const [settings, values] = await Promise.all([
-							loadWidgetSettings(widget_id),
-							loadWidgetValues(widget_id),
-						]);
+						if (Object.keys(sentValues).length > MAX_POST_VALUES_KEYS) {
+							throw new Error('Too many widget values in one update.');
+						}
 						if (
-							isWidgetUpdating(widget_id) ||
-							widgetUpdateGeneration(widget_id) !== generation
-						)
+							JSON.stringify(sentValues).length >
+							MAX_POST_VALUES_BYTES
+						) {
+							throw new Error('Widget values payload is too large.');
+						}
+						if (containsLegacyLocalMedia(sentValues)) {
 							throw new Error(
-								'Widget changed while saving settings. Retry after it reloads.',
+								'Legacy local media prefixes are not allowed in widget updates.',
 							);
-						const newValues: WidgetValues = {
-							...structuredClone(values),
-							...structuredClone(sentValues),
-						};
+						}
+						await serializePostValues(widget_id, async () => {
+							const generation = widgetUpdateGeneration(widget_id);
+							if (isWidgetUpdating(widget_id))
+								throw new Error(
+									'Widget update in progress. Retry after the widget reloads.',
+								);
 
-						// send to widget and save to json
-						await Promise.all([
-							sendWidgetValues(widget_id, settings, newValues),
-							saveWidgetValues(widget_id, newValues),
-						]);
-						if (
-							isWidgetUpdating(widget_id) ||
-							widgetUpdateGeneration(widget_id) !== generation
-						)
-							throw new Error(
-								'Widget changed while saving settings. Retry after it reloads.',
+							await flushQueuedSaves();
+
+							// load settings and values from json
+							const [settings, values] = await Promise.all([
+								loadWidgetSettings(widget_id),
+								loadWidgetValues(widget_id),
+							]);
+							if (
+								isWidgetUpdating(widget_id) ||
+								widgetUpdateGeneration(widget_id) !== generation
+							)
+								throw new Error(
+									'Widget changed while saving settings. Retry after it reloads.',
+								);
+							const newValues: WidgetValues = {
+								...structuredClone(values),
+								...structuredClone(sentValues),
+							};
+
+							// send to widget and save to json
+							await Promise.all([
+								sendWidgetValues(widget_id, settings, newValues),
+								saveWidgetValues(widget_id, newValues),
+							]);
+							if (
+								isWidgetUpdating(widget_id) ||
+								widgetUpdateGeneration(widget_id) !== generation
+							)
+								throw new Error(
+									'Widget changed while saving settings. Retry after it reloads.',
+								);
+
+							// send to widget values provider
+							dispatchEvent(
+								new CustomEvent('update-values', {
+									detail: { widget_id, values: newValues },
+								}),
 							);
-
-						// send to widget values provider
-						dispatchEvent(
-							new CustomEvent('update-values', {
-								detail: { widget_id, values: newValues },
-							}),
-						);
+						});
 
 						respond({ success: true });
 						break;
@@ -493,14 +551,21 @@ export default function useWidgetRequest() {
 		return () => {
 			removeEventListener(COMBINED_REQUEST_EVENT_TYPE, requestListener);
 		};
-	}, [accounts]);
+	}, []);
 }
+
+const SafeTwitchUserIdZ = z
+	.string()
+	.check(z.regex(/^(\d{1,32}|mock_[A-Za-z0-9_-]{1,64})$/));
+const SafeTwitchUsernameZ = z
+	.string()
+	.check(z.regex(/^[A-Za-z0-9_]{1,25}$/));
 
 const FollowDateRequestZ = z.object({
 	request_type: z.literal('get-twitch-follow-date'),
 	payload: z.object({
 		account_id: z.string(),
-		user_id: z.string(),
+		user_id: SafeTwitchUserIdZ,
 	}),
 });
 
@@ -517,8 +582,8 @@ const PronounsRequestZ = z.object({
 	request_type: z.literal('get-pronouns'),
 	payload: z.object({
 		platform: z.literal('twitch'),
-		user_id: z.string(),
-		username: z.string(),
+		user_id: SafeTwitchUserIdZ,
+		username: SafeTwitchUsernameZ,
 	}),
 });
 
@@ -526,15 +591,17 @@ const SystemProxiedMessageRequestZ = z.object({
 	request_type: z.literal('get-system-proxied-message'),
 	payload: z.object({
 		platform: z.literal('twitch'),
-		user_id: z.string(),
+		user_id: SafeTwitchUserIdZ,
 		message: z.union([
-			z.string(),
-			z.array(
-				z.looseObject({
-					type: z.string(),
-					text: z.optional(z.string()),
-				}),
-			),
+			z.string().check(z.maxLength(4000)),
+			z
+				.array(
+					z.looseObject({
+						type: z.string(),
+						text: z.optional(z.string()),
+					}),
+				)
+				.check(z.maxLength(200)),
 		]),
 	}),
 });
