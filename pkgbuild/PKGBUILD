@@ -1,6 +1,6 @@
 pkgname=slime2
 pkgdesc="Slippy2 Desktop, an independent Slime2 fork maintained by Maskarauder"
-pkgver=1.7.0
+pkgver=1.7.1
 pkgrel=1
 # Filled in by the publish workflow; keep the Arch pkgver free of hyphens.
 _release_suffix=""

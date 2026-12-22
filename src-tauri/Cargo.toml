@@ -2,7 +2,7 @@
 
 [package]
 name = "slime2"
-version = "1.7.0"
+version = "1.7.1"
 description = "Slippy2 Desktop, an independent Slime2 fork maintained by Maskarauder"
 edition = "2024"
 publish = false
