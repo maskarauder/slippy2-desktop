@@ -10,6 +10,8 @@ mod build_metadata;
 mod connection;
 #[path = "../../src/server/access/policy.rs"]
 mod policy;
+#[path = "../../src/server/static_files.rs"]
+mod static_files;
 #[path = "../../src/session_tasks.rs"]
 mod session_tasks;
 #[path = "../../src/tiktok_lookup.rs"]

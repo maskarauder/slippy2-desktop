@@ -61,31 +61,7 @@ pub fn is_symlink(path: &Path) -> bool {
 		.unwrap_or(false)
 }
 
-pub fn has_symlink_under(root: &Path, relative: &Path) -> io::Result<bool> {
-	let mut current = root.to_path_buf();
-	for comp in relative.components() {
-		match comp {
-			Component::Normal(part) => {
-				current.push(part);
-				match fs::symlink_metadata(&current) {
-					Ok(meta) if meta.file_type().is_symlink() => return Ok(true),
-					Ok(_) => {}
-					Err(error) if error.kind() == io::ErrorKind::NotFound => {
-						return Ok(false);
-					}
-					Err(error) => return Err(error),
-				}
-			}
-			_ => {
-				return Err(io::Error::new(
-					io::ErrorKind::InvalidInput,
-					"Invalid relative path.",
-				));
-			}
-		}
-	}
-	Ok(false)
-}
+pub use crate::server::static_files::has_symlink_under;
 
 fn normalize_lexical(path: &Path) -> io::Result<PathBuf> {
 	let mut out = PathBuf::new();
